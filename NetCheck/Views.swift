@@ -4,7 +4,7 @@ import UIKit
 // MARK: - التبويبات
 
 enum AppTab: Int, CaseIterable {
-    case speed, router, playstation, dns
+    case speed, router, playstation, dns, map
 
     var title: String {
         switch self {
@@ -12,6 +12,7 @@ enum AppTab: Int, CaseIterable {
         case .playstation: return "بلايستيشن"
         case .dns: return "DNS"
         case .router: return "الراوتر"
+        case .map: return "الخريطة"
         }
     }
 
@@ -21,6 +22,7 @@ enum AppTab: Int, CaseIterable {
         case .playstation: return "gamecontroller.fill"
         case .dns: return "globe"
         case .router: return "network"
+        case .map: return "map.fill"
         }
     }
 }
@@ -39,6 +41,7 @@ struct RootView: View {
                 case .playstation: PlayStationView()
                 case .dns: DNSView()
                 case .router: RouterView()
+                case .map: PingMapScreen()
                 }
             }
             .transition(.opacity)

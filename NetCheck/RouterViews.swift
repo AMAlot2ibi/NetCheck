@@ -34,6 +34,11 @@ struct RouterCredentialsCard: View {
             if isOpen {
                 FieldLabel("IP الراوتر")
                 GlassField(placeholder: "192.168.8.1", text: $routerIP)
+                HStack(spacing: 8) {
+                    Button("هواوي") { routerIP = "192.168.8.1" }
+                    Button("NetDuma") { routerIP = "192.168.77.1"; routerUser = "admin" }
+                }
+                .buttonStyle(SecondaryGlassButtonStyle())
                 FieldLabel("اسم المستخدم (غالبًا admin)")
                 GlassField(placeholder: "admin", text: $routerUser, keyboard: .asciiCapable)
                 FieldLabel("الباسورد")
