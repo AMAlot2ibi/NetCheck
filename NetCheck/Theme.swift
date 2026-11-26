@@ -196,12 +196,13 @@ struct GlassCard<Content: View>: View {
 struct InfoRow: View {
     let label: String
     let value: String
+    var mono = true
 
     var body: some View {
         HStack {
             Text(label).foregroundColor(Theme.secondaryText)
             Spacer()
-            Text(value).font(.system(size: 15, design: .monospaced)).foregroundColor(.white)
+            Text(value).font(.system(size: 15, design: mono ? .monospaced : .default)).foregroundColor(.white)
         }
         .font(.system(size: 15))
     }

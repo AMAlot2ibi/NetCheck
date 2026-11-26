@@ -35,11 +35,21 @@ struct RouterCredentialsCard: View {
                 FieldLabel("IP الراوتر")
                 GlassField(placeholder: "192.168.8.1", text: $routerIP)
                 HStack(spacing: 8) {
-                    Button("هواوي") { routerIP = "192.168.8.1" }
-                    Button("NetDuma R1") { routerIP = "192.168.88.1"; routerUser = "Netduma R1" }
-                    Button("R2/R3") { routerIP = "192.168.77.1"; routerUser = "admin" }
+                    ForEach(RouterController.RouterProfile.allCases) { p in
+                        Button {
+                            password = ""
+                            router.switchProfile(p)
+                            message = router.hasSavedPassword ? "رجّعت بيانات \(p.title) المحفوظة." : "اكتب باسورد \(p.title) واحفظ."
+                        } label: {
+                            Text(p.title)
+                                .font(.system(size: 14, weight: router.profile == p ? .bold : .regular))
+                                .foregroundColor(.white)
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                                .glassCapsule(highlighted: router.profile == p)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .buttonStyle(SecondaryGlassButtonStyle())
                 FieldLabel("اسم المستخدم (غالبًا admin)")
                 GlassField(placeholder: "admin", text: $routerUser, keyboard: .asciiCapable)
                 FieldLabel("الباسورد")
@@ -198,7 +208,11 @@ struct PortsCard: View {
         var set = selectedGames
         if set.contains(g.id) { set.remove(g.id) } else { set.insert(g.id) }
         selectedGamesRaw = set.sorted().joined(separator: ",")
-        let games = GamePreset.all.filter { set.contains($0.id) }
+    }
+
+    private func execute() {
+        hideKeyboard()
+        let games = GamePreset.all.filter { selectedGames.contains($0.id) }
         Task { await router.applyGamePorts(games, ip: psIP) }
     }
 
@@ -208,7 +222,7 @@ struct PortsCard: View {
         GlassCard(title: "بورتات الألعاب", icon: "gamecontroller.fill") {
             FieldLabel("IP البلايستيشن")
             GlassField(placeholder: "192.168.8.20", text: $psIP)
-            FieldLabel("اختر اللعبة، وتنفتح بورتاتها في الراوتر على طول")
+            FieldLabel("اختر الألعاب، بعدين اضغط تنفيذ")
             VStack(spacing: 8) {
                 ForEach(GamePreset.all) { g in
                     let on = selectedGames.contains(g.id)
@@ -229,9 +243,15 @@ struct PortsCard: View {
                         .glass(cornerRadius: 14, highlighted: on)
                     }
                     .buttonStyle(.plain)
-                    .disabled(psIP.isEmpty)
                 }
             }
+            Button {
+                execute()
+            } label: {
+                Text(selectedGames.isEmpty ? "تنفيذ (يحذف بورتات التطبيق)" : "تنفيذ: افتح بورتات \(selectedGames.count) لعبة")
+            }
+            .buttonStyle(PrimaryGlassButtonStyle())
+            .disabled(psIP.isEmpty)
             HStack(spacing: 8) {
                 Button(upnpOn ? "قفل UPnP" : "فعّل UPnP") {
                     Task { await router.setUPnP(enabled: !upnpOn) }
@@ -504,9 +524,17 @@ struct NetworkModeView: View {
     @State private var selNR: Set<UInt64> = []
 
     private struct Option: Hashable { let code: String; let title: String }
-    private let options = [Option(code: "00", title: "تلقائي"), Option(code: "04", title: "NSA"),
-                           Option(code: "05", title: "SA"), Option(code: "06", title: "NSA + SA"),
-                           Option(code: "03", title: "4G فقط")]
+    private let defaultOptions = [Option(code: "00", title: "تلقائي"), Option(code: "04", title: "NSA"),
+                                  Option(code: "05", title: "SA"), Option(code: "06", title: "NSA + SA"),
+                                  Option(code: "03", title: "4G فقط")]
+
+    /// نعرض بس الأوضاع اللي راوترك يقول إنه يدعمها
+    private var options: [Option] {
+        guard !router.accessModes.isEmpty else { return defaultOptions }
+        var codes = router.accessModes
+        if !codes.contains("00") { codes.insert("00", at: 0) }
+        return codes.map { Option(code: $0, title: RouterController.modeName($0)) }
+    }
 
     private var current: String? { router.netMode["NetworkMode"] }
     private var nrKey: String? { router.nrBandKey }
@@ -528,7 +556,6 @@ struct NetworkModeView: View {
     }
 
     private func mask(_ sel: Set<UInt64>, all: [RouterController.BandOption]) -> String {
-        if sel.count == all.count { return RouterBands.allMask }
         return String(sel.reduce(UInt64(0)) { $0 | $1 }, radix: 16, uppercase: true)
     }
 
@@ -550,7 +577,7 @@ struct NetworkModeView: View {
                 }
 
                 GlassCard(title: "وضع الشبكة", icon: "antenna.radiowaves.left.and.right") {
-                    InfoRow(label: "الحالي", value: "\(RouterController.modeName(current)) (\(current ?? "—"))")
+                    InfoRow(label: "الحالي", value: "\(RouterController.modeName(current)) (\(current ?? "—"))", mono: false)
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                         ForEach(options, id: \.self) { o in
                             Button {
@@ -569,7 +596,7 @@ struct NetworkModeView: View {
                         Text("راوترك يقول إنه يدعم: " + router.accessModes.map { "\(RouterController.modeName($0)) (\($0))" }.joined(separator: "، "))
                             .font(.footnote).foregroundColor(Theme.secondaryText)
                     }
-                    Text("NSA: 5G مع 4G (الأشهر). SA: 5G فقط بدون 4G (أقل بنق إذا الشبكة تدعمه). إذا انقطع النت ارجع \"تلقائي\".")
+                    Text("راوترك يعرض فقط الأوضاع اللي يدعمها. 5G = يتصل بشبكة 5G (حسب شبكة الشركة NSA أو SA). إذا انقطع النت ارجع \"تلقائي\".")
                         .font(.footnote).foregroundColor(Theme.secondaryText)
                 }
 

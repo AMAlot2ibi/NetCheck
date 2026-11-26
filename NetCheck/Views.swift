@@ -839,9 +839,15 @@ struct RouterAdvancedView: View {
     @State private var loaded = false
 
     private struct ModeOption: Hashable { let code: String; let title: String }
-    private let modes = [ModeOption(code: "00", title: "تلقائي"), ModeOption(code: "04", title: "5G NSA"),
-                         ModeOption(code: "05", title: "5G SA"), ModeOption(code: "06", title: "NSA + SA"),
-                         ModeOption(code: "03", title: "4G فقط"), ModeOption(code: "0302", title: "4G + 3G")]
+    private var modes: [ModeOption] {
+        if !router.accessModes.isEmpty {
+            var codes = router.accessModes
+            if !codes.contains("00") { codes.insert("00", at: 0) }
+            return codes.map { ModeOption(code: $0, title: RouterController.modeName($0)) }
+        }
+        return [ModeOption(code: "00", title: "تلقائي"), ModeOption(code: "08", title: "5G"),
+                ModeOption(code: "03", title: "4G فقط"), ModeOption(code: "0302", title: "4G + 3G")]
+    }
 
     var body: some View {
         ZStack {

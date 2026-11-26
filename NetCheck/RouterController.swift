@@ -141,6 +141,47 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
 
     @Published var hasSavedPassword = Keychain.get("routerPassword") != nil
 
+    enum RouterProfile: String, CaseIterable, Identifiable {
+        case huawei, netdumaR1, netdumaR23
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .huawei: return "هواوي"
+            case .netdumaR1: return "NetDuma R1"
+            case .netdumaR23: return "R2/R3"
+            }
+        }
+        var defaultIP: String {
+            switch self {
+            case .huawei: return "192.168.8.1"
+            case .netdumaR1: return "192.168.88.1"
+            case .netdumaR23: return "192.168.77.1"
+            }
+        }
+        var defaultUser: String {
+            switch self {
+            case .huawei: return "admin"
+            case .netdumaR1: return "Netduma R1"
+            case .netdumaR23: return "admin"
+            }
+        }
+    }
+
+    @Published var profile = RouterProfile(rawValue: UserDefaults.standard.string(forKey: "routerProfile") ?? "") ?? .huawei
+
+    /// يرجّع بيانات الجهاز المحفوظة (IP واسم المستخدم والباسورد) ويفتح صفحته
+    func switchProfile(_ p: RouterProfile) {
+        profile = p
+        let d = UserDefaults.standard
+        d.set(p.rawValue, forKey: "routerProfile")
+        d.set(d.string(forKey: "profile.\(p.rawValue).ip") ?? p.defaultIP, forKey: "routerIP")
+        d.set(d.string(forKey: "profile.\(p.rawValue).user") ?? p.defaultUser, forKey: "routerUser")
+        Keychain.set(Keychain.get("routerPassword.\(p.rawValue)") ?? "", for: "routerPassword")
+        hasSavedPassword = Keychain.get("routerPassword") != nil
+        netMode = [:]; signal = [:]; devices = []; forwards = []; dmz = [:]; upnp = [:]; currentDNS = [:]
+        open(ip: routerIP)
+    }
+
     var routerIP: String {
         let v = UserDefaults.standard.string(forKey: "routerIP") ?? ""
         return v.isEmpty ? "192.168.8.1" : v
@@ -149,14 +190,21 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
     private var autoLoginAttemptsThisLoad = 0
 
     func saveCredentials(ip: String, user: String, password: String) {
-        UserDefaults.standard.set(ip, forKey: "routerIP")
-        UserDefaults.standard.set(user, forKey: "routerUser")
-        if !password.isEmpty { Keychain.set(password, for: "routerPassword") }
+        let d = UserDefaults.standard
+        d.set(ip, forKey: "routerIP")
+        d.set(user, forKey: "routerUser")
+        d.set(ip, forKey: "profile.\(profile.rawValue).ip")
+        d.set(user, forKey: "profile.\(profile.rawValue).user")
+        if !password.isEmpty {
+            Keychain.set(password, for: "routerPassword")
+            Keychain.set(password, for: "routerPassword.\(profile.rawValue)")
+        }
         hasSavedPassword = Keychain.get("routerPassword") != nil
     }
 
     func forgetPassword() {
         Keychain.set("", for: "routerPassword")
+        Keychain.set("", for: "routerPassword.\(profile.rawValue)")
         hasSavedPassword = false
     }
 
@@ -450,6 +498,7 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         case "04": return "5G NSA"
         case "05": return "5G SA"
         case "06": return "NSA + SA"
+        case "08": return "5G"
         case "0302": return "4G + 3G"
         case "02": return "3G فقط"
         case "": return "—"
@@ -472,19 +521,28 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         accessModes = obj["access"] as? [String] ?? []
         let lists = obj["lists"] as? [String: [[String: String]]] ?? [:]
-        func options(_ items: [[String: String]], nr: Bool) -> [BandOption] {
-            items.compactMap { d in
-                guard let v = d["value"], let mask = UInt64(v, radix: 16), mask != 0,
-                      !v.uppercased().hasPrefix("7FFFFFFF"), !v.uppercased().hasPrefix("3FFFFFFF") else { return nil }
-                return BandOption(label: Self.bandLabel(d["name"] ?? v, nr: nr), mask: mask)
-            }
-        }
         let lteKey = lists.keys.first { $0.lowercased().contains("lte") }
         let nrKey = lists.keys.first { $0.lowercased().contains("nr") }
-        lteOptions = lteKey.map { options(lists[$0] ?? [], nr: false) } ?? []
-        nrOptions = nrKey.map { options(lists[$0] ?? [], nr: true) } ?? []
+        lteOptions = Self.bandOptions(lteKey.flatMap { lists[$0] } ?? [], fallbackMask: netMode["LTEBand"], nr: false)
+        nrOptions = Self.bandOptions(nrKey.flatMap { lists[$0] } ?? [], fallbackMask: nrBandKey.flatMap { netMode[$0] }, nr: true)
         if lteOptions.isEmpty {
             lteOptions = RouterBands.common.map { BandOption(label: "B\($0)", mask: UInt64(1) << UInt64($0 - 1)) }
+        }
+        await refreshSignal()
+    }
+
+    /// كل باند لحاله: الرقم اللي فيه أكثر من باند (مثل "الكل") نفكّه لباندات مفردة
+    static func bandOptions(_ items: [[String: String]], fallbackMask: String?, nr: Bool) -> [BandOption] {
+        var masks = Set<UInt64>()
+        let values = items.compactMap { $0["value"] } + (items.isEmpty ? [fallbackMask].compactMap { $0 } : [])
+        for v in values {
+            guard !v.uppercased().hasPrefix("7FFFFFFF"), !v.uppercased().hasPrefix("3FFFFFFF"),
+                  let m = UInt64(v, radix: 16), m != 0 else { continue }
+            for bit in 0..<64 where m & (UInt64(1) << UInt64(bit)) != 0 { masks.insert(UInt64(1) << UInt64(bit)) }
+        }
+        return masks.sorted().map { m in
+            let band = m.trailingZeroBitCount + 1
+            return BandOption(label: (nr ? "n" : "B") + String(band), mask: m)
         }
     }
 
