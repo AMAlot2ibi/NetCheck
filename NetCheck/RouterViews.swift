@@ -91,6 +91,12 @@ struct DMZCard: View {
 
     private var dmzOn: Bool { router.dmz["DmzStatus"] == "1" }
 
+    private var selectedName: String {
+        guard !selected.isEmpty else { return "اختر جهاز" }
+        if let d = router.devices.first(where: { $0.ip == selected }), !d.name.isEmpty { return d.name }
+        return selected == psIP ? "البلايستيشن" : "جهاز"
+    }
+
     var body: some View {
         GlassCard(title: "DMZ", icon: "shield.lefthalf.filled") {
             HStack {
@@ -117,28 +123,30 @@ struct DMZCard: View {
                     .font(.system(size: 14)).foregroundColor(Theme.secondaryText)
             }
 
-            ForEach(router.devices) { d in
-                Button {
-                    selected = d.ip
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: selected == d.ip ? "largecircle.fill.circle" : "circle")
-                            .foregroundColor(selected == d.ip ? Theme.cyan : Theme.secondaryText)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(d.name.isEmpty ? "جهاز بدون اسم" : d.name)
-                                .font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
-                            Text(d.ip).font(.system(size: 12, design: .monospaced)).foregroundColor(Theme.secondaryText)
-                        }
-                        Spacer()
-                        if d.ip == psIP { Image(systemName: "gamecontroller.fill").foregroundColor(Theme.cyan) }
-                        if dmzOn && router.dmz["DmzIPAddress"] == d.ip {
-                            Text("DMZ").font(.system(size: 11, weight: .bold)).foregroundColor(Theme.green)
+            if !router.devices.isEmpty {
+                Menu {
+                    ForEach(router.devices) { d in
+                        Button {
+                            selected = d.ip
+                        } label: {
+                            let tag = d.ip == psIP ? " 🎮" : ""
+                            Text("\(d.name.isEmpty ? "جهاز بدون اسم" : d.name)\(tag)  •  \(d.ip)")
                         }
                     }
-                    .padding(10)
-                    .glass(cornerRadius: 14, highlighted: selected == d.ip)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "desktopcomputer").foregroundColor(Theme.cyan)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(selectedName).font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
+                            Text(selected.isEmpty ? "اضغط واختر من \(router.devices.count) جهاز" : selected)
+                                .font(.system(size: 12, design: .monospaced)).foregroundColor(Theme.secondaryText)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down").foregroundColor(.white)
+                    }
+                    .padding(12)
+                    .glass(cornerRadius: 14, highlighted: true)
                 }
-                .buttonStyle(.plain)
             }
 
             HStack(spacing: 8) {
@@ -173,19 +181,51 @@ struct DMZCard: View {
 struct PortsCard: View {
     @EnvironmentObject var router: RouterController
     @AppStorage("psIP") private var psIP = ""
+    @AppStorage("selectedGames") private var selectedGamesRaw = ""
+
+    private var selectedGames: Set<String> {
+        Set(selectedGamesRaw.split(separator: ",").map(String.init))
+    }
+
+    private func toggle(_ g: GamePreset) {
+        hideKeyboard()
+        var set = selectedGames
+        if set.contains(g.id) { set.remove(g.id) } else { set.insert(g.id) }
+        selectedGamesRaw = set.sorted().joined(separator: ",")
+        let games = GamePreset.all.filter { set.contains($0.id) }
+        Task { await router.applyGamePorts(games, ip: psIP) }
+    }
 
     private var upnpOn: Bool { router.upnp["UpnpStatus"] == "1" }
 
     var body: some View {
-        GlassCard(title: "البورتات للبلايستيشن", icon: "door.left.hand.open") {
+        GlassCard(title: "بورتات الألعاب", icon: "gamecontroller.fill") {
             FieldLabel("IP البلايستيشن")
             GlassField(placeholder: "192.168.8.20", text: $psIP)
-            Button("افتح بورتات PSN") {
-                hideKeyboard()
-                Task { await router.openPSNPorts(ip: psIP) }
+            FieldLabel("اختر اللعبة، وتنفتح بورتاتها في الراوتر على طول")
+            VStack(spacing: 8) {
+                ForEach(GamePreset.all) { g in
+                    let on = selectedGames.contains(g.id)
+                    Button { toggle(g) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                                .foregroundColor(on ? Theme.green : Theme.secondaryText)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(g.title).font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
+                                Text(g.portsText)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundColor(Theme.secondaryText)
+                                    .environment(\.layoutDirection, .leftToRight)
+                            }
+                            Spacer()
+                        }
+                        .padding(10)
+                        .glass(cornerRadius: 14, highlighted: on)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(psIP.isEmpty)
+                }
             }
-            .buttonStyle(PrimaryGlassButtonStyle())
-            .disabled(psIP.isEmpty)
             HStack(spacing: 8) {
                 Button(upnpOn ? "قفل UPnP" : "فعّل UPnP") {
                     Task { await router.setUPnP(enabled: !upnpOn) }
@@ -213,7 +253,7 @@ struct PortsCard: View {
                     }
                 }
             }
-            Text("يفتح TCP 3478-3480 و UDP 3478-3479 للبلايستيشن. إذا ما تحسن نوع NAT جرّب DMZ.")
+            Text("بورتات Call of Duty من صفحة Activision الرسمية، و MW4 بنفس بورتات أجزاء CoD الأخيرة. إذا ما تحسن نوع NAT جرّب DMZ.")
                 .font(.footnote).foregroundColor(Theme.secondaryText)
         }
         .task { await router.loadPorts() }
@@ -334,5 +374,56 @@ struct RawInfoCard: View {
 
     private func dump(_ title: String, _ d: [String: String]) -> String {
         "[\(title)]\n" + d.keys.sorted().map { "\($0) = \(d[$0] ?? "")" }.joined(separator: "\n")
+    }
+}
+
+// MARK: - الـ DNS المثبت في الراوتر
+
+struct CurrentDNSCard: View {
+    @EnvironmentObject var router: RouterController
+    @State private var loading = false
+
+    private func providerName(_ ip: String) -> String? {
+        DNSCatalog.resolvers.first { $0.primary == ip || $0.secondary == ip }?.name
+    }
+
+    var body: some View {
+        GlassCard(title: "الـ DNS المثبت في الراوتر", icon: "magnifyingglass") {
+            if let e = router.dnsReadError {
+                Text(e).font(.system(size: 14)).foregroundColor(Theme.orange)
+            } else if router.currentDNS.isEmpty {
+                Text("اضغط فحص عشان أقرأ الإعداد من الراوتر.").font(.system(size: 14)).foregroundColor(Theme.secondaryText)
+            } else if router.currentDNS["DnsStatus"] == "1" {
+                Text("تلقائي: الأجهزة تاخذ الـ DNS من الراوتر (مزود الخدمة).")
+                    .font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
+            } else {
+                let p = router.currentDNS["PrimaryDns"] ?? "—"
+                let s = router.currentDNS["SecondaryDns"] ?? ""
+                Text(providerName(p) ?? "يدوي")
+                    .font(.system(size: 20, weight: .bold)).foregroundColor(.white)
+                InfoRow(label: "الأساسي", value: p)
+                if !s.isEmpty { InfoRow(label: "الاحتياطي", value: s) }
+            }
+            if !router.wanDNS.isEmpty {
+                InfoRow(label: "DNS مزود الخدمة", value: router.wanDNS.joined(separator: "  "))
+            }
+            Button {
+                Task {
+                    loading = true
+                    await router.loadCurrentDNS()
+                    loading = false
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    if loading { ProgressView().tint(.white) }
+                    Text("افحص الـ DNS المثبت")
+                }
+            }
+            .buttonStyle(SecondaryGlassButtonStyle())
+            .disabled(loading)
+        }
+        .task {
+            if router.currentDNS.isEmpty && router.hasSavedPassword { await router.loadCurrentDNS() }
+        }
     }
 }

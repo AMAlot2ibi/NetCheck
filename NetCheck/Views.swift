@@ -248,6 +248,7 @@ struct SpeedView: View {
 
 struct PlayStationView: View {
     @EnvironmentObject var net: NetworkStatus
+    @EnvironmentObject var router: RouterController
     @EnvironmentObject var model: PlayStationModel
     @EnvironmentObject var mtu: MTUTester
     @Environment(\.horizontalSizeClass) private var hSize
@@ -264,6 +265,7 @@ struct PlayStationView: View {
                 if !model.verdict.isEmpty { verdictCard }
                 if model.publicIP != nil || model.routerExternalIP != nil { ipCard }
                 upnpCard
+                PortsCard()
                 if !model.portResults.isEmpty { portsCard }
                 mtuCard
                 officialCard
@@ -382,6 +384,15 @@ struct PlayStationView: View {
                          ? "شبكتك تتحمل 1500، خل MTU في البلايستيشن تلقائي."
                          : "حط MTU يدوي = \(best) في البلايستيشن.")
                         .font(.system(size: 15)).foregroundColor(.white)
+                    Button {
+                        Task { await router.setMTU(best) }
+                    } label: {
+                        Text("ثبّت \(best) في الراوتر").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(PrimaryGlassButtonStyle())
+                    if let st = router.mtuStatus {
+                        Text(st).font(.footnote).foregroundColor(.white)
+                    }
                 }
                 if let e = mtu.error { Text(e).font(.footnote).foregroundColor(Theme.orange) }
                 if !mtu.log.isEmpty {
@@ -433,12 +444,16 @@ struct DNSView: View {
     @AppStorage("autoApplyDNS") private var autoApply = false
 
     private var best: DNSResult? {
-        bench.results.first { $0.medianMs != nil && !$0.resolver.isRouter }
+        bench.results.first { $0.medianMs != nil }
     }
     private var maxMs: Double { bench.results.compactMap(\.medianMs).max() ?? 1 }
 
     /// يثبت الـ DNS في الراوتر مباشرة (يسجل دخول تلقائي بالباسورد المحفوظ)
     private func sendToRouter(_ r: DNSResolver) {
+        if r.isRouter {
+            Task { await router.setAutoDNS() }
+            return
+        }
         dns1 = r.primary
         dns2 = r.secondary == "—" ? "" : r.secondary
         Task { await router.applyDNS(primary: dns1, secondary: dns2) }
@@ -488,7 +503,7 @@ struct DNSView: View {
                 GlassCard(title: "الأفضل لك", icon: "rosette", highlighted: true) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(best.resolver.name).font(.system(size: 26, weight: .bold)).foregroundColor(.white)
-                        Text("\(best.resolver.primary)   \(best.resolver.secondary)")
+                        Text(best.resolver.isRouter ? "\(best.resolver.primary) (تلقائي من مزود الخدمة)" : "\(best.resolver.primary)   \(best.resolver.secondary)")
                             .font(.system(size: 15, design: .monospaced)).foregroundColor(.white)
                             .environment(\.layoutDirection, .leftToRight)
                         Text(String(format: "%.0f ms • نجاح %.0f%%", best.medianMs ?? 0, best.successRate * 100))
@@ -511,8 +526,8 @@ struct DNSView: View {
                     ForEach(Array(bench.results.enumerated()), id: \.element.id) { index, r in
                         DNSRow(rank: index + 1, result: r, maxMs: maxMs)
                             .contextMenu {
+                                Button("ثبّته في الراوتر") { sendToRouter(r.resolver) }
                                 if !r.resolver.isRouter {
-                                    Button("ثبّته في الراوتر") { sendToRouter(r.resolver) }
                                     Button("انسخ العناوين") {
                                         UIPasteboard.general.string = "\(r.resolver.primary)\n\(r.resolver.secondary)"
                                     }
@@ -521,6 +536,8 @@ struct DNSView: View {
                     }
                 }
             }
+
+            CurrentDNSCard()
 
             DMZCard()
 

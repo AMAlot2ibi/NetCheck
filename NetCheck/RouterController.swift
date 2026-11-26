@@ -48,6 +48,7 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         switch result {
         case "OK":
             status = "✅ تم تثبيت DNS في الراوتر: \(primary) \(secondary)\nأعد اتصال البلايستيشن بالشبكة (أو أطفئه وشغّله) عشان ياخذ الـ DNS الجديد."
+            await loadCurrentDNS()
         case "ERR_LOGIN", _ where result.hasPrefix("ERR_READ"):
             status = hasSavedPassword
                 ? "⚠️ ما قدرت أسجل دخول بالباسورد المحفوظ. تأكد منه في تبويب الراوتر."
@@ -292,16 +293,22 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         if case .ok(let u) = await apiGet("/api/security/upnp") { upnp = u }
     }
 
-    /// يفتح بورتات PSN الرسمية للبلايستيشن
-    func openPSNPorts(ip: String) async {
+    /// يفتح بورتات الألعاب المختارة (يدمجها عشان ما تتكرر) ويحذف بورتات التطبيق القديمة
+    func applyGamePorts(_ games: [GamePreset], ip: String) async {
         guard !ip.isEmpty else { portsStatus = "⚠️ اكتب IP البلايستيشن أول."; return }
+        if games.isEmpty { await removeNetCheckPorts(); return }
         portsStatus = "جاري فتح البورتات..."
-        let servers: [[String: String]] = [
-            ["name": "NC_PSN_TCP", "proto": "6", "start": "3478", "end": "3480", "ip": ip],
-            ["name": "NC_PSN_UDP", "proto": "17", "start": "3478", "end": "3479", "ip": ip],
-        ]
+        var servers: [[String: String]] = []
+        for (proto, code) in [("TCP", "6"), ("UDP", "17")] {
+            let ranges = GamePreset.merged(games.flatMap { proto == "TCP" ? $0.tcp : $0.udp })
+            for (n, r) in ranges.enumerated() {
+                servers.append(["name": "NC_\(proto)_\(n + 1)", "proto": code,
+                                "start": String(r.lowerBound), "end": String(r.upperBound), "ip": ip])
+            }
+        }
         let r = await withSession { await self.runJS(Self.tokenJS + Self.setForwardsJS, args: ["SERVERS": servers]) }
-        portsStatus = describe(r, success: "✅ فتحت بورتات PSN للبلايستيشن (\(ip)). أعد اختبار الاتصال في البلايستيشن.")
+        let names = games.map(\.title).joined(separator: "، ")
+        portsStatus = describe(r, success: "✅ فتحت بورتات: \(names). أعد اختبار الاتصال في البلايستيشن.")
         await loadPorts()
     }
 
@@ -325,6 +332,54 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         let r = await updateFields("/api/security/upnp", ["UpnpStatus": enabled ? "1" : "0"])
         portsStatus = describe(r, success: enabled ? "✅ فعّلت UPnP." : "✅ قفلت UPnP.")
         await loadPorts()
+    }
+
+    // MARK: MTU
+
+    @Published var mtuStatus: String?
+
+    func setMTU(_ value: Int) async {
+        mtuStatus = "جاري التثبيت..."
+        let path = "/api/dialup/connection"
+        switch await apiGet(path) {
+        case .ok(let d) where d["MTU"] != nil:
+            let r = await updateFields(path, ["MTU": String(value)])
+            mtuStatus = describe(r, success: "✅ ثبّت MTU = \(value) في الراوتر.")
+        case .ok:
+            mtuStatus = "⚠️ راوترك ما يعرض إعداد MTU. ثبّته في البلايستيشن نفسه."
+        case .loginRequired:
+            mtuStatus = "⚠️ احفظ باسورد الراوتر في تبويب الراوتر أول."
+        case .unsupported(let m):
+            mtuStatus = "⚠️ راوترك ما يدعم تغيير MTU من هنا (\(m))."
+        }
+    }
+
+    // MARK: الـ DNS المثبت حاليًا
+
+    @Published var currentDNS: [String: String] = [:]
+    @Published var wanDNS: [String] = []
+    @Published var dnsReadError: String?
+
+    func loadCurrentDNS() async {
+        dnsReadError = nil
+        switch await apiGet("/api/dhcp/settings") {
+        case .ok(let d): currentDNS = d
+        case .loginRequired: dnsReadError = "احفظ باسورد الراوتر في تبويب الراوتر عشان أقرأ الإعداد."
+        case .unsupported(let m): dnsReadError = "ما قدرت أقرأ إعداد الـ DNS (\(m))."
+        }
+        if case .ok(let st) = await apiGet("/api/monitoring/status") {
+            wanDNS = [st["PrimaryDns"], st["SecondaryDns"]].compactMap { $0 }.filter { !$0.isEmpty }
+        }
+    }
+
+    /// يرجّع الـ DNS لتلقائي: الأجهزة تاخذ الراوتر كـ DNS (اللي ياخذه من مزود الخدمة)
+    func setAutoDNS() async {
+        isBusy = true
+        defer { isBusy = false }
+        status = "جاري التثبيت..."
+        let r = await updateFields("/api/dhcp/settings", ["DnsStatus": "1"])
+        status = describe(r, success: "✅ رجّعت الـ DNS على الراوتر (تلقائي) لأنه كان الأسرع.")
+        await loadCurrentDNS()
     }
 
     // MARK: الأجهزة المتصلة بالراوتر
@@ -667,5 +722,47 @@ enum Keychain {
             return String(data: d, encoding: .utf8)
         }
         return UserDefaults.standard.string(forKey: "kc_" + key)
+    }
+}
+
+// MARK: - بورتات الألعاب (PlayStation)
+
+struct GamePreset: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let tcp: [ClosedRange<Int>]
+    let udp: [ClosedRange<Int>]
+
+    /// من صفحة Activision الرسمية لبورتات Call of Duty (PlayStation)
+    private static let codPS: (tcp: [ClosedRange<Int>], udp: [ClosedRange<Int>]) =
+        ([1935...1935, 3478...3480], [3074...3079, 3478...3479])
+
+    static let all: [GamePreset] = [
+        GamePreset(id: "mw4", title: "CoD MW4", tcp: codPS.tcp, udp: codPS.udp),
+        GamePreset(id: "bo7", title: "CoD BO7", tcp: codPS.tcp, udp: codPS.udp),
+        GamePreset(id: "wz", title: "CoD Warzone", tcp: codPS.tcp, udp: codPS.udp),
+        GamePreset(id: "fc27", title: "FC 27 (FIFA)", tcp: [3478...3480], udp: [3074...3074, 3478...3479]),
+        GamePreset(id: "psn", title: "PSN عام", tcp: [3478...3480], udp: [3478...3479]),
+    ]
+
+    var portsText: String {
+        func fmt(_ rs: [ClosedRange<Int>]) -> String {
+            rs.map { $0.lowerBound == $0.upperBound ? "\($0.lowerBound)" : "\($0.lowerBound)-\($0.upperBound)" }
+                .joined(separator: ", ")
+        }
+        return "TCP: \(fmt(tcp))   UDP: \(fmt(udp))"
+    }
+
+    /// يدمج الرينجات المتداخلة أو المتلاصقة
+    static func merged(_ ranges: [ClosedRange<Int>]) -> [ClosedRange<Int>] {
+        var out: [ClosedRange<Int>] = []
+        for r in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = out.last, r.lowerBound <= last.upperBound + 1 {
+                out[out.count - 1] = last.lowerBound...max(last.upperBound, r.upperBound)
+            } else {
+                out.append(r)
+            }
+        }
+        return out
     }
 }
