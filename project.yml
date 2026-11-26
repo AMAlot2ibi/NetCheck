@@ -2,7 +2,7 @@ name: NetCheck
 options:
   bundleIdPrefix: com.personal
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "15.0"
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -23,6 +23,12 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIUserInterfaceStyle: Dark
         NSLocalNetworkUsageDescription: "يحتاج التطبيق يفحص الراوتر والبلايستيشن على شبكتك"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
@@ -30,7 +36,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.personal.netcheck
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGNING_ALLOWED: NO
