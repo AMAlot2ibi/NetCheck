@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import Network
 
 /// يعدّ البايتات اللي تنزل أو ترتفع عبر كل الاتصالات
 final class TransferCounter: NSObject, URLSessionDataDelegate {
@@ -87,6 +88,78 @@ func cacheBusted(_ url: URL) -> URL {
     return comps.url ?? url
 }
 
+// MARK: - بنق حقيقي: زمن فتح اتصال TCP مع السيرفر (قريب جدًا من ping العادي)
+
+enum TCPPing {
+    static func once(host: String, port: UInt16, timeout: TimeInterval = 2) async -> Double? {
+        await withCheckedContinuation { cont in
+            let conn = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+            let queue = DispatchQueue(label: "netcheck.tcpping")
+            var done = false
+            var t0 = CFAbsoluteTimeGetCurrent()
+            func finish(_ v: Double?) {
+                guard !done else { return }
+                done = true
+                conn.cancel()
+                cont.resume(returning: v)
+            }
+            conn.stateUpdateHandler = { st in
+                switch st {
+                case .preparing: t0 = CFAbsoluteTimeGetCurrent()
+                case .ready: finish((CFAbsoluteTimeGetCurrent() - t0) * 1000)
+                case .failed, .waiting: finish(nil)
+                default: break
+                }
+            }
+            conn.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + timeout) { finish(nil) }
+        }
+    }
+
+    /// أفضل قيمة من عدة محاولات
+    static func best(host: String, port: UInt16, tries: Int = 3) async -> Double? {
+        _ = await once(host: host, port: port)   // تسخين DNS
+        var out: [Double] = []
+        for _ in 0..<tries { if let v = await once(host: host, port: port) { out.append(v) } }
+        return out.min()
+    }
+}
+
+extension SpeedServer {
+    var pingHost: String { pingURL.host ?? "" }
+    var pingPort: UInt16 {
+        if let p = pingURL.port { return UInt16(p) }
+        return pingURL.scheme == "http" ? 80 : 443
+    }
+}
+
+// MARK: - Fast.com (سيرفرات نتفلكس، غالبًا داخل شبكة مزود الخدمة نفسه)
+
+enum FastCom {
+    static func server(preferCities: [String]) async -> (SpeedServer, String)? {
+        guard let api = URL(string: "https://api.fast.com/netflix/speedtest/v2?https=true&token=YXNkZmFzZGxmbnNkYWZoYXNkZmhrYWxm&urlCount=5"),
+              let r = try? await URLSession.shared.data(from: api),
+              let json = try? JSONSerialization.jsonObject(with: r.0) as? [String: Any],
+              let targets = json["targets"] as? [[String: Any]], !targets.isEmpty else { return nil }
+
+        func city(_ t: [String: Any]) -> String { ((t["location"] as? [String: Any])?["city"] as? String) ?? "" }
+        let lowered = preferCities.map { $0.lowercased() }
+        let pick = targets.first { t in lowered.contains { city(t).lowercased().contains($0) } } ?? targets[0]
+        guard let raw = pick["url"] as? String, var comps = URLComponents(string: raw) else { return nil }
+
+        let basePath = comps.path
+        comps.path = basePath + "/range/0-0"
+        guard let ping = comps.url else { return nil }
+        comps.path = basePath + "/range/0-26214400"
+        guard let down = comps.url else { return nil }
+        comps.path = basePath + "/range/0-0"
+        guard let up = comps.url else { return nil }
+        let c = city(pick)
+        return (SpeedServer(label: "Netflix (Fast.com)" + (c.isEmpty ? "" : " · \(c)"),
+                            pingURL: ping, downloadURL: down, uploadURL: up), c)
+    }
+}
+
 /// سيرفرات الشركات السعودية على شبكة Speedtest (STC، موبايلي، زين...)
 enum OoklaDirectory {
     struct Entry {
@@ -115,8 +188,17 @@ enum OoklaDirectory {
     // MARK: القائمة
 
     static func find(region: SpeedRegion) async -> Outcome {
-        var entries = await fromJSON(region)
+        var entries = await fromJSON(region.searchTerms)
         if entries.isEmpty { entries = await fromXML(region) }
+        return await pickBest(entries)
+    }
+
+    /// الأقرب لك حسب موقعك (Speedtest يرتب القائمة حسب موقع الـ IP حقك)
+    static func nearest() async -> Outcome {
+        await pickBest(await fromJSON([nil]))
+    }
+
+    private static func pickBest(_ entries: [Entry]) async -> Outcome {
         var seen = Set<String>()
         let unique = entries.filter { seen.insert($0.host ?? $0.url).inserted }
         guard !unique.isEmpty else { return .noList }
@@ -132,18 +214,19 @@ enum OoklaDirectory {
         return .noneResponded(candidates.count)
     }
 
-    private static func fromJSON(_ region: SpeedRegion) async -> [Entry] {
+    private static func fromJSON(_ terms: [String?]) async -> [Entry] {
         var out: [Entry] = []
-        for term in region.searchTerms {
-            guard let url = URL(string: "https://www.speedtest.net/api/js/servers?engine=js&limit=20&search=\(term)") else { continue }
+        for term in terms {
+            let q = term.map { "&search=\($0)" } ?? ""
+            guard let url = URL(string: "https://www.speedtest.net/api/js/servers?engine=js&limit=20\(q)") else { continue }
             guard let r = try? await URLSession.shared.data(for: request(url, timeout: 8)),
                   let arr = try? JSONSerialization.jsonObject(with: r.0) as? [[String: Any]] else { continue }
             for d in arr {
                 guard let u = d["url"] as? String else { continue }
                 let cc = (d["cc"] as? String ?? "SA").uppercased()
-                guard cc == "SA" else { continue }
+                if term != nil && cc != "SA" { continue }
                 out.append(Entry(url: u, host: d["host"] as? String,
-                                 name: d["name"] as? String ?? term,
+                                 name: d["name"] as? String ?? (term ?? ""),
                                  sponsor: d["sponsor"] as? String ?? "", cc: cc))
             }
         }
@@ -214,12 +297,10 @@ enum OoklaDirectory {
                       let upURL = URL(string: base + st.upload) else { continue }
                 guard let r = try? await URLSession.shared.data(for: request(cacheBusted(probeURL), timeout: 3)),
                       (r.1 as? HTTPURLResponse)?.statusCode == 200, r.0.count > 1000 else { continue }
-                let t0 = CFAbsoluteTimeGetCurrent()
-                guard let p = try? await URLSession.shared.data(for: request(cacheBusted(pingURL), timeout: 3)),
-                      (p.1 as? HTTPURLResponse)?.statusCode == 200 else { continue }
-                let ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000
-                return (SpeedServer(label: label.isEmpty ? base : label,
-                                    pingURL: pingURL, downloadURL: downURL, uploadURL: upURL), ms)
+                let server = SpeedServer(label: label.isEmpty ? base : label,
+                                         pingURL: pingURL, downloadURL: downURL, uploadURL: upURL)
+                guard let ms = await TCPPing.best(host: server.pingHost, port: server.pingPort) else { continue }
+                return (server, ms)
             }
         }
         return nil
@@ -262,19 +343,9 @@ final class SpeedTester: ObservableObject {
     func run() async {
         pingMs = nil; jitterMs = nil; downloadMbps = nil; uploadMbps = nil; notice = nil
         do {
-            var server = SpeedServer.cloudflare
-            if region != .auto {
-                phase = .finding
-                serverLabel = "يدور سيرفر في \(region.title)..."
-                switch await OoklaDirectory.find(region: region) {
-                case .found(let s):
-                    server = s
-                case .noList:
-                    notice = "ما قدرت أجيب قائمة سيرفرات \(region.title) من Speedtest، قست على Cloudflare بدالها."
-                case .noneResponded(let n):
-                    notice = "لقيت \(n) سيرفر في \(region.title) بس ما ردّت، قست على Cloudflare بدالها."
-                }
-            }
+            phase = .finding
+            serverLabel = region == .auto ? "يدور أقرب سيرفر لك..." : "يدور سيرفر في \(region.title)..."
+            let server = await resolveServer()
             serverLabel = server.label
             phase = .ping
             try await measurePing(server)
@@ -289,9 +360,49 @@ final class SpeedTester: ObservableObject {
         liveMbps = 0
     }
 
+    /// الترتيب: سيرفرات Speedtest في المدينة ← سيرفر نتفلكس في نفس المدينة ← Cloudflare
+    private func resolveServer() async -> SpeedServer {
+        if region == .auto {
+            if case .found(let s) = await OoklaDirectory.nearest() { return s }
+            if let f = await FastCom.server(preferCities: []) { return f.0 }
+            return .cloudflare
+        }
+        let outcome = await OoklaDirectory.find(region: region)
+        if case .found(let s) = outcome { return s }
+        if let f = await FastCom.server(preferCities: region.searchTerms),
+           region.searchTerms.contains(where: { f.1.lowercased().contains($0.lowercased()) }) {
+            return f.0
+        }
+        switch outcome {
+        case .noList:
+            notice = "ما قدرت أجيب قائمة سيرفرات \(region.title) من Speedtest، قست على Cloudflare بدالها."
+        case .noneResponded(let n):
+            notice = "لقيت \(n) سيرفر في \(region.title) بس ما ردّت، قست على Cloudflare بدالها."
+        case .found:
+            break
+        }
+        return .cloudflare
+    }
+
     // MARK: البنق والتذبذب (Jitter)
 
     private func measurePing(_ server: SpeedServer) async throws {
+        // البنق الحقيقي: زمن فتح اتصال TCP (نفس فكرة ping بدون تأخير HTTP)
+        _ = await TCPPing.once(host: server.pingHost, port: server.pingPort)   // تسخين DNS
+        var tcpSamples: [Double] = []
+        for _ in 0..<15 {
+            if let v = await TCPPing.once(host: server.pingHost, port: server.pingPort) { tcpSamples.append(v) }
+        }
+        if tcpSamples.count >= 5 {
+            pingMs = tcpSamples.median
+            let d = zip(tcpSamples, tcpSamples.dropFirst()).map { abs($0 - $1) }
+            jitterMs = d.isEmpty ? nil : d.reduce(0, +) / Double(d.count)
+            return
+        }
+        try await measureHTTPPing(server)
+    }
+
+    private func measureHTTPPing(_ server: SpeedServer) async throws {
         let config = URLSessionConfiguration.ephemeral
         config.httpAdditionalHeaders = ["User-Agent": OoklaDirectory.browserUA]
         config.requestCachePolicy = .reloadIgnoringLocalCacheData

@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import UIKit
+import Security
 
 /// يفتح صفحة الراوتر داخل التطبيق، وبعد ما تسجل دخول يقدر يثبت الـ DNS
 @MainActor
@@ -32,6 +33,7 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         let urlString = clean.hasPrefix("http") ? clean : "http://\(clean)/"
         guard let url = URL(string: urlString) else { return }
         status = nil
+        autoLoginAttemptsThisLoad = 0
         webView.load(URLRequest(url: url))
     }
 
@@ -46,8 +48,10 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         switch result {
         case "OK":
             status = "✅ تم تثبيت DNS في الراوتر: \(primary) \(secondary)\nأعد اتصال البلايستيشن بالشبكة (أو أطفئه وشغّله) عشان ياخذ الـ DNS الجديد."
-        case "ERR_LOGIN":
-            status = "⚠️ سجّل دخول في صفحة الراوتر تحت أول، بعدين اضغط تثبيت."
+        case "ERR_LOGIN", _ where result.hasPrefix("ERR_READ"):
+            status = hasSavedPassword
+                ? "⚠️ ما قدرت أسجل دخول بالباسورد المحفوظ. تأكد منه في تبويب الراوتر."
+                : "⚠️ احفظ باسورد الراوتر في تبويب الراوتر، وبعدها أثبّت لك تلقائي."
         case "ERR_NOAPI":
             UIPasteboard.general.string = "\(primary)\n\(secondary)"
             status = "⚠️ راوترك ما يدعم التثبيت التلقائي. نسخت لك العناوين: افتح من الصفحة تحت الإعدادات ← LAN/DHCP ← DNS والصقها."
@@ -80,6 +84,13 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
     enum APIResult { case ok([String: String]), loginRequired, unsupported(String) }
 
     func apiGet(_ path: String) async -> APIResult {
+        await ensurePageLoaded()
+        let first = await rawGet(path)
+        if case .loginRequired = first, await ensureLoggedIn() { return await rawGet(path) }
+        return first
+    }
+
+    private func rawGet(_ path: String) async -> APIResult {
         let text = await runJS(Self.apiGetJS, args: ["PATH": path])
         if text.hasPrefix("ERR_") { return .unsupported(text) }
         let dict = FlatXMLParser.parse(Data(text.utf8))
@@ -93,17 +104,94 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
 
     /// يقرأ الإعداد، يغيّر الحقول المطلوبة، ويرسله للراوتر
     func updateFields(_ path: String, _ fields: [String: String]) async -> String {
-        await runJS(Self.tokenJS + Self.updateJS, args: ["PATH": path, "FIELDS": fields])
+        await withSession { await self.runJS(Self.tokenJS + Self.updateJS, args: ["PATH": path, "FIELDS": fields]) }
     }
 
     func postRaw(_ path: String, body: String) async -> String {
-        await runJS(Self.tokenJS + Self.postJS, args: ["PATH": path, "BODY": body])
+        await withSession { await self.runJS(Self.tokenJS + Self.postJS, args: ["PATH": path, "BODY": body]) }
+    }
+
+    /// يتأكد إن صفحة الراوتر مفتوحة، ولو انتهت الجلسة يسجل دخول تلقائي ويعيد المحاولة
+    func withSession(_ op: () async -> String) async -> String {
+        await ensurePageLoaded()
+        let r = await op()
+        if r == "ERR_LOGIN" || r.hasPrefix("ERR_READ"), await ensureLoggedIn() { return await op() }
+        return r
+    }
+
+    // MARK: بيانات الدخول والدخول التلقائي
+
+    @Published var hasSavedPassword = Keychain.get("routerPassword") != nil
+
+    var routerIP: String {
+        let v = UserDefaults.standard.string(forKey: "routerIP") ?? ""
+        return v.isEmpty ? "192.168.8.1" : v
+    }
+    var routerUser: String { UserDefaults.standard.string(forKey: "routerUser") ?? "admin" }
+    private var autoLoginAttemptsThisLoad = 0
+
+    func saveCredentials(ip: String, user: String, password: String) {
+        UserDefaults.standard.set(ip, forKey: "routerIP")
+        UserDefaults.standard.set(user, forKey: "routerUser")
+        if !password.isEmpty { Keychain.set(password, for: "routerPassword") }
+        hasSavedPassword = Keychain.get("routerPassword") != nil
+    }
+
+    func forgetPassword() {
+        Keychain.set("", for: "routerPassword")
+        hasSavedPassword = false
+    }
+
+    private func pageIsRouter() -> Bool {
+        guard let host = webView.url?.host else { return false }
+        return routerIP.contains(host)
+    }
+
+    func ensurePageLoaded() async {
+        if !pageIsRouter() { open(ip: routerIP) }
+        // ننتظر لين تخلص الصفحة (حد أقصى 12 ثانية)
+        for _ in 0..<40 {
+            if pageIsRouter() && !webView.isLoading { break }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+        }
+    }
+
+    func isLoggedIn() async -> Bool {
+        if case .ok(let d) = await rawGet("/api/user/state-login"), let state = d["State"] { return state == "0" }
+        if case .ok = await rawGet("/api/device/information") { return true }
+        return false
+    }
+
+    func ensureLoggedIn() async -> Bool {
+        if await isLoggedIn() { return true }
+        guard let pw = Keychain.get("routerPassword"), !pw.isEmpty else { return false }
+        await ensurePageLoaded()
+        for _ in 0..<6 {
+            let r = await runJS(Self.autoLoginJS, args: ["U": routerUser, "P": pw])
+            if r == "CLICKED" || r == "ENTER" {
+                for _ in 0..<8 {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    if await isLoggedIn() { return true }
+                }
+            } else {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+        return await isLoggedIn()
+    }
+
+    private func autoFillAfterLoad() async {
+        guard autoLoginAttemptsThisLoad < 2, let pw = Keychain.get("routerPassword"), !pw.isEmpty else { return }
+        autoLoginAttemptsThisLoad += 1
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        if await isLoggedIn() { return }
+        _ = await runJS(Self.autoLoginJS, args: ["U": routerUser, "P": pw])
     }
 
     private func handle(_ r: APIResult, assign: ([String: String]) -> Void) -> Bool {
         switch r {
         case .ok(let d): assign(d); return true
-        case .loginRequired: advancedError = "سجّل دخول في صفحة الراوتر أول (تبويب الراوتر)، بعدين ارجع هنا."; return false
+        case .loginRequired: advancedError = "ما قدرت أسجل دخول. احفظ باسورد الراوتر في تبويب الراوتر (خانة بيانات الراوتر)."; return false
         case .unsupported(let m): advancedError = "راوترك ما يدعم هالخاصية (\(m))."; return false
         }
     }
@@ -127,7 +215,7 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
     private func describe(_ result: String, success: String) -> String {
         switch result {
         case "OK": return success
-        case "ERR_LOGIN": return "⚠️ انتهت الجلسة، سجّل دخول من جديد في صفحة الراوتر."
+        case "ERR_LOGIN": return "⚠️ ما قدرت أسجل دخول. احفظ باسورد الراوتر الصحيح في تبويب الراوتر."
         case "ERR_NOAPI": return "⚠️ راوترك ما يدعم هالخاصية."
         default: return "⚠️ الراوتر رفض التغيير (\(result))."
         }
@@ -159,10 +247,147 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         advancedStatus = describe(r, success: "✅ الراوتر يعيد التشغيل الحين (حوالي دقيقتين).")
     }
 
+    // MARK: البورتات و DMZ و UPnP
+
+    struct Forward: Identifiable, Hashable {
+        let id = UUID()
+        let name: String
+        let proto: String
+        let wan: String
+        let lan: String
+        let ip: String
+        let enabled: Bool
+    }
+
+    @Published var forwards: [Forward] = []
+    @Published var dmz: [String: String] = [:]
+    @Published var upnp: [String: String] = [:]
+    @Published var portsStatus: String?
+
+    func loadPorts() async {
+        let json = await withSession { await self.runJS(Self.listForwardsJS, args: [:]) }
+        if let data = json.data(using: .utf8),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: String]] {
+            forwards = arr.map { (d: [String: String]) -> Forward in
+                let proto: String
+                switch d["VirtualServerProtocol"] ?? "" {
+                case "6": proto = "TCP"
+                case "17": proto = "UDP"
+                case "0": proto = "TCP+UDP"
+                default: proto = d["VirtualServerProtocol"] ?? "?"
+                }
+                let wanEnd = d["VirtualServerWanEndPort"].flatMap { $0.isEmpty || $0 == d["VirtualServerWanPort"] ? nil : $0 }
+                let lanEnd = d["VirtualServerLanEndPort"].flatMap { $0.isEmpty || $0 == d["VirtualServerLanPort"] ? nil : $0 }
+                return Forward(name: d["VirtualServerIPName"] ?? "",
+                               proto: proto,
+                               wan: (d["VirtualServerWanPort"] ?? "") + (wanEnd.map { "-\($0)" } ?? ""),
+                               lan: (d["VirtualServerLanPort"] ?? "") + (lanEnd.map { "-\($0)" } ?? ""),
+                               ip: d["VirtualServerIPAddress"] ?? "",
+                               enabled: d["VirtualServerStatus"] != "0")
+            }
+        } else if json.hasPrefix("ERR") {
+            portsStatus = describe(json, success: "")
+        }
+        if case .ok(let d) = await apiGet("/api/security/dmz") { dmz = d }
+        if case .ok(let u) = await apiGet("/api/security/upnp") { upnp = u }
+    }
+
+    /// يفتح بورتات PSN الرسمية للبلايستيشن
+    func openPSNPorts(ip: String) async {
+        guard !ip.isEmpty else { portsStatus = "⚠️ اكتب IP البلايستيشن أول."; return }
+        portsStatus = "جاري فتح البورتات..."
+        let servers: [[String: String]] = [
+            ["name": "NC_PSN_TCP", "proto": "6", "start": "3478", "end": "3480", "ip": ip],
+            ["name": "NC_PSN_UDP", "proto": "17", "start": "3478", "end": "3479", "ip": ip],
+        ]
+        let r = await withSession { await self.runJS(Self.tokenJS + Self.setForwardsJS, args: ["SERVERS": servers]) }
+        portsStatus = describe(r, success: "✅ فتحت بورتات PSN للبلايستيشن (\(ip)). أعد اختبار الاتصال في البلايستيشن.")
+        await loadPorts()
+    }
+
+    func removeNetCheckPorts() async {
+        portsStatus = "جاري الحذف..."
+        let r = await withSession { await self.runJS(Self.tokenJS + Self.setForwardsJS, args: ["SERVERS": [[String: String]]()]) }
+        portsStatus = describe(r, success: "✅ حذفت البورتات اللي فتحها التطبيق.")
+        await loadPorts()
+    }
+
+    func setDMZ(enabled: Bool, ip: String) async {
+        if enabled && ip.isEmpty { portsStatus = "⚠️ اكتب IP البلايستيشن أول."; return }
+        var fields = ["DmzStatus": enabled ? "1" : "0"]
+        if enabled { fields["DmzIPAddress"] = ip }
+        let r = await updateFields("/api/security/dmz", fields)
+        portsStatus = describe(r, success: enabled ? "✅ فعّلت DMZ للبلايستيشن، كل البورتات صارت مفتوحة له." : "✅ قفلت DMZ.")
+        await loadPorts()
+    }
+
+    func setUPnP(enabled: Bool) async {
+        let r = await updateFields("/api/security/upnp", ["UpnpStatus": enabled ? "1" : "0"])
+        portsStatus = describe(r, success: enabled ? "✅ فعّلت UPnP." : "✅ قفلت UPnP.")
+        await loadPorts()
+    }
+
+    // MARK: الأجهزة المتصلة بالراوتر
+
+    struct RouterDevice: Identifiable, Hashable {
+        var id: String { mac.isEmpty ? ip : mac }
+        let ip: String
+        let name: String
+        let mac: String
+    }
+
+    @Published var devices: [RouterDevice] = []
+    @Published var devicesLoading = false
+
+    func loadDevices() async {
+        devicesLoading = true
+        defer { devicesLoading = false }
+        let json = await withSession { await self.runJS(Self.listDevicesJS, args: [:]) }
+        guard let data = json.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: String]] else {
+            if json.hasPrefix("ERR") { portsStatus = describe(json, success: "") }
+            return
+        }
+        var seen = Set<String>()
+        devices = arr.compactMap { d -> RouterDevice? in
+            let ip = d["ip"] ?? ""
+            guard !ip.isEmpty, seen.insert(ip).inserted else { return nil }
+            return RouterDevice(ip: ip, name: d["name"] ?? "", mac: d["mac"] ?? "")
+        }
+        .sorted { $0.ip.localizedStandardCompare($1.ip) == .orderedAscending }
+        if case .ok(let d) = await apiGet("/api/security/dmz") { dmz = d }
+    }
+
+    // MARK: 5G
+
+    /// اسم حقل باندات 5G في الراوتر (يختلف حسب الموديل)
+    var nrBandKey: String? {
+        netMode.keys.first { $0.range(of: "^nr.?band", options: [.regularExpression, .caseInsensitive]) != nil }
+    }
+
+    func setNRBands(_ bands: Set<Int>) async {
+        guard let key = nrBandKey else { advancedStatus = "⚠️ راوترك ما يعرض باندات 5G."; return }
+        let current = netMode[key] ?? ""
+        let value: String
+        if current.contains(",") || current.lowercased().hasPrefix("n") {
+            value = bands.sorted().map { current.lowercased().hasPrefix("n") ? "n\($0)" : "\($0)" }.joined(separator: ",")
+        } else {
+            let mask = bands.reduce(UInt64(0)) { $0 | (UInt64(1) << UInt64($1 - 1)) }
+            value = bands.isEmpty || bands == Set(RouterBands.nrCommon) ? RouterBands.allMask : String(mask, radix: 16, uppercase: true)
+        }
+        advancedStatus = "جاري تثبيت باندات 5G..."
+        let r = await updateFields("/api/net/net-mode", [key: value])
+        advancedStatus = describe(r, success: "✅ تم. إذا انقطع النت ارجع اختر \"الكل\".")
+        _ = handle(await apiGet("/api/net/net-mode")) { netMode = $0 }
+    }
+
     // MARK: WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { isLoading = true }
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { isLoading = false }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        isLoading = false
+        Task { await autoFillAfterLoad() }
+    }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { isLoading = false }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         isLoading = false
@@ -285,11 +510,117 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
     static let postJS = """
     return await post(PATH, BODY);
     """
+
+    static let autoLoginJS = """
+    const visible = (el) => !!el && el.offsetParent !== null;
+    const pw = Array.from(document.querySelectorAll('input[type="password"]')).find(visible);
+    if (!pw) return 'NO_FORM';
+    const setVal = (el, v) => {
+      const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+      d.set.call(el, v);
+      ['input', 'change', 'keyup', 'blur'].forEach(t => el.dispatchEvent(new Event(t, { bubbles: true })));
+    };
+    const user = document.querySelector('#login_username, #username, #userName, input[name="username"]')
+      || Array.from(document.querySelectorAll('input[type="text"]')).find(visible);
+    if (user && visible(user) && U) setVal(user, U);
+    setVal(pw, P);
+    const named = document.querySelector('#login_btn, #pop_login, #loginBtn, #login_button, #btnLogin, button[type="submit"], input[type="submit"]');
+    const byText = Array.from(document.querySelectorAll('button, a, div, span, input[type="button"]')).find(b =>
+      visible(b) && /^(log ?in|sign ?in|تسجيل الدخول|تسجيل دخول|دخول|登录)$/i.test((b.innerText || b.value || '').trim()));
+    const btn = (named && visible(named)) ? named : byText;
+    if (btn) { btn.click(); return 'CLICKED'; }
+    pw.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+    pw.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+    if (pw.form && pw.form.requestSubmit) pw.form.requestSubmit();
+    return 'ENTER';
+    """
+
+    static let listForwardsJS = """
+    try {
+      const r = await fetch('/api/security/virtual-servers', { credentials: 'include', cache: 'no-store' });
+      const t = await r.text();
+      const doc = new DOMParser().parseFromString(t, 'text/xml');
+      const err = doc.querySelector('error code');
+      if (err) { const c = err.textContent; return (c === '100003' || c === '125002') ? 'ERR_LOGIN' : 'ERR_READ ' + c; }
+      if (!doc.querySelector('response')) return 'ERR_NOAPI';
+      const list = Array.from(doc.querySelectorAll('Server')).map(s => {
+        const o = {}; Array.from(s.children).forEach(c => o[c.tagName] = c.textContent); return o;
+      });
+      return JSON.stringify(list);
+    } catch (e) { return 'ERR_NOAPI'; }
+    """
+
+    /// الأجهزة من قائمة الواي فاي وقائمة الشبكة (حسب الموديل)
+    static let listDevicesJS = """
+    const out = [];
+    const parse = (t) => new DOMParser().parseFromString(t, 'text/xml');
+    let needLogin = false;
+    for (const path of ['/api/lan/HostInfo', '/api/wlan/host-list']) {
+      try {
+        const r = await fetch(path, { credentials: 'include', cache: 'no-store' });
+        const doc = parse(await r.text());
+        const code = doc.querySelector('error code')?.textContent;
+        if (code === '100003' || code === '125002') { needLogin = true; continue; }
+        doc.querySelectorAll('Host').forEach(h => {
+          const g = (n) => (h.querySelector(n)?.textContent || '').trim();
+          const ip = g('IpAddress').split(';')[0];
+          const name = g('ActualName') || g('HostName') || g('AssociatedSsid');
+          out.push({ ip, name, mac: g('MacAddress') });
+        });
+      } catch (e) {}
+    }
+    if (!out.length && needLogin) return 'ERR_LOGIN';
+    return JSON.stringify(out);
+    """
+
+    /// يحذف بورتات NetCheck القديمة ويضيف الجديدة، ويحافظ على باقي بورتاتك
+    static let setForwardsJS = """
+    let text;
+    try { text = await get('/api/security/virtual-servers'); } catch (e) { return 'ERR_NOAPI'; }
+    const doc = parse(text);
+    const err = doc.querySelector('error code');
+    if (err) { const c = err.textContent; return (c === '100003' || c === '125002') ? 'ERR_LOGIN' : 'ERR_READ ' + c; }
+    const resp = doc.querySelector('response');
+    if (!resp) return 'ERR_NOAPI';
+    const existing = Array.from(resp.querySelectorAll('Server'));
+    const kept = existing.filter(e => !((e.querySelector('VirtualServerIPName') || {}).textContent || '').startsWith('NC_'));
+    const ser = (el) => '<Server>' + Array.from(el.children).map(c => `<${c.tagName}>${c.textContent}</${c.tagName}>`).join('') + '</Server>';
+    const defaults = ['VirtualServerIPName','VirtualServerStatus','VirtualServerRemoteIP','VirtualServerWanPort','VirtualServerWanEndPort','VirtualServerLanPort','VirtualServerLanEndPort','VirtualServerIPAddress','VirtualServerProtocol'];
+    const fields = existing.length ? Array.from(existing[0].children).map(c => c.tagName) : defaults;
+    const ranges = fields.includes('VirtualServerWanEndPort');
+    const add = [];
+    for (const s of SERVERS) {
+      const parts = ranges ? [[s.start, s.end]] :
+        Array.from({ length: (+s.end) - (+s.start) + 1 }, (_, i) => [String(+s.start + i), String(+s.start + i)]);
+      parts.forEach(([a, b], i) => {
+        const v = {
+          VirtualServerIPName: s.name + (parts.length > 1 ? '_' + i : ''), VirtualServerStatus: '1', VirtualServerRemoteIP: '',
+          VirtualServerWanPort: a, VirtualServerWanEndPort: b, VirtualServerLanPort: a, VirtualServerLanEndPort: b,
+          VirtualServerIPAddress: s.ip, VirtualServerProtocol: s.proto
+        };
+        add.push('<Server>' + fields.map(f => `<${f}>${v[f] ?? ''}</${f}>`).join('') + '</Server>');
+      });
+    }
+    const body = '<?xml version="1.0" encoding="UTF-8"?><request><Servers>' + kept.map(ser).join('') + add.join('') + '</Servers></request>';
+    return await post('/api/security/virtual-servers', body);
+    """
 }
 
 enum RouterBands {
     /// باندات LTE المنتشرة في السعودية والخليج
     static let common = [1, 3, 7, 8, 20, 28, 38, 40, 41, 42]
+    /// باندات 5G المنتشرة (n78 الأشهر في السعودية)
+    static let nrCommon = [1, 3, 28, 41, 77, 78, 79]
+
+    static func parseNR(_ value: String?) -> Set<Int> {
+        guard let value, !value.isEmpty else { return [] }
+        if value.contains(",") || value.lowercased().hasPrefix("n") {
+            return Set(value.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: "n", with: "")) })
+        }
+        if value.uppercased().hasPrefix("7FFFFFFF") { return Set(nrCommon) }
+        guard let v = UInt64(value, radix: 16) else { return [] }
+        return Set((1...64).filter { v & (UInt64(1) << UInt64($0 - 1)) != 0 })
+    }
     static let allMask = "7FFFFFFFFFFFFFFF"
 
     static func parse(_ hex: String?) -> Set<Int> {
@@ -303,4 +634,38 @@ struct WebViewContainer: UIViewRepresentable {
     let webView: WKWebView
     func makeUIView(context: Context) -> WKWebView { webView }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
+}
+
+// MARK: - حفظ الباسورد في Keychain
+
+enum Keychain {
+    private static func base(_ key: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "NetCheck",
+         kSecAttrAccount as String: key]
+    }
+
+    static func set(_ value: String, for key: String) {
+        SecItemDelete(base(key) as CFDictionary)
+        guard !value.isEmpty else { UserDefaults.standard.removeObject(forKey: "kc_" + key); return }
+        var add = base(key)
+        add[kSecValueData as String] = Data(value.utf8)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        if SecItemAdd(add as CFDictionary, nil) != errSecSuccess {
+            UserDefaults.standard.set(value, forKey: "kc_" + key)   // احتياط لو التوقيع منع Keychain
+        } else {
+            UserDefaults.standard.removeObject(forKey: "kc_" + key)
+        }
+    }
+
+    static func get(_ key: String) -> String? {
+        var q = base(key)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data {
+            return String(data: d, encoding: .utf8)
+        }
+        return UserDefaults.standard.string(forKey: "kc_" + key)
+    }
 }

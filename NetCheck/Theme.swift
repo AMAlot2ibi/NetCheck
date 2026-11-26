@@ -210,10 +210,11 @@ struct InfoRow: View {
 struct GlassField: View {
     let placeholder: String
     @Binding var text: String
+    var keyboard: UIKeyboardType = .numbersAndPunctuation
 
     var body: some View {
         TextField("", text: $text, prompt: Text(placeholder).foregroundColor(Color.white.opacity(0.45)))
-            .keyboardType(.numbersAndPunctuation)
+            .keyboardType(keyboard)
             .submitLabel(.done)
             .disableAutocorrection(true)
             .textInputAutocapitalization(.never)
@@ -223,6 +224,32 @@ struct GlassField: View {
             .frame(minHeight: 46)
             .glass(cornerRadius: 14)
             .environment(\.layoutDirection, .leftToRight)
+    }
+}
+
+struct GlassSecureField: View {
+    let placeholder: String
+    @Binding var text: String
+
+    var body: some View {
+        SecureField("", text: $text, prompt: Text(placeholder).foregroundColor(Color.white.opacity(0.45)))
+            .submitLabel(.done)
+            .textInputAutocapitalization(.never)
+            .disableAutocorrection(true)
+            .font(.system(size: 16))
+            .foregroundColor(.white)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 46)
+            .glass(cornerRadius: 14)
+            .environment(\.layoutDirection, .leftToRight)
+    }
+}
+
+struct FieldLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text).font(.system(size: 13)).foregroundColor(Theme.secondaryText)
     }
 }
 

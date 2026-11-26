@@ -430,16 +430,18 @@ struct DNSView: View {
     @AppStorage("dns1") private var dns1 = "1.1.1.1"
     @AppStorage("dns2") private var dns2 = "1.0.0.1"
     @AppStorage("routerIP") private var routerIP = "192.168.8.1"
+    @AppStorage("autoApplyDNS") private var autoApply = false
 
     private var best: DNSResult? {
         bench.results.first { $0.medianMs != nil && !$0.resolver.isRouter }
     }
     private var maxMs: Double { bench.results.compactMap(\.medianMs).max() ?? 1 }
 
+    /// يثبت الـ DNS في الراوتر مباشرة (يسجل دخول تلقائي بالباسورد المحفوظ)
     private func sendToRouter(_ r: DNSResolver) {
         dns1 = r.primary
         dns2 = r.secondary == "—" ? "" : r.secondary
-        withAnimation { router.selectedTab = AppTab.router.rawValue }
+        Task { await router.applyDNS(primary: dns1, secondary: dns2) }
     }
 
     var body: some View {
@@ -447,7 +449,10 @@ struct DNSView: View {
             ScreenHeader(title: "أفضل DNS", subtitle: "\(DNSCatalog.resolvers.count) شركة عالمية + الراوتر")
 
             Button {
-                Task { await bench.run(gateway: routerIP.isEmpty ? net.gatewayGuess : routerIP) }
+                Task {
+                    await bench.run(gateway: routerIP.isEmpty ? net.gatewayGuess : routerIP)
+                    if autoApply, let b = best { sendToRouter(b.resolver) }
+                }
             } label: {
                 HStack(spacing: 8) {
                     if bench.isRunning { ProgressView().tint(Theme.base) }
@@ -458,6 +463,26 @@ struct DNSView: View {
             .disabled(bench.isRunning)
 
             if bench.isRunning { GlassProgressBar(value: bench.progress) }
+
+            Toggle(isOn: $autoApply) {
+                Text("ثبّت الأفضل في الراوتر تلقائي بعد الفحص")
+                    .font(.system(size: 15)).foregroundColor(.white)
+            }
+            .tint(Theme.cyan)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .glass(cornerRadius: 18)
+
+            if router.isBusy || router.status != nil {
+                HStack(alignment: .top, spacing: 8) {
+                    if router.isBusy { ProgressView().tint(.white) }
+                    Text(router.status ?? "").font(.system(size: 14)).foregroundColor(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .glass(cornerRadius: 18, highlighted: true)
+            }
 
             if let best, !bench.isRunning {
                 GlassCard(title: "الأفضل لك", icon: "rosette", highlighted: true) {
@@ -471,6 +496,7 @@ struct DNSView: View {
                         HStack(spacing: 8) {
                             Button("ثبّته في الراوتر") { sendToRouter(best.resolver) }
                                 .buttonStyle(SecondaryGlassButtonStyle())
+                                .disabled(router.isBusy)
                             Button("انسخ") {
                                 UIPasteboard.general.string = "\(best.resolver.primary)\n\(best.resolver.secondary)"
                             }
@@ -495,6 +521,8 @@ struct DNSView: View {
                     }
                 }
             }
+
+            DMZCard()
 
             GlassCard(title: "كيف أغيّر الـ DNS؟", icon: "questionmark.circle") {
                 VStack(alignment: .leading, spacing: 8) {
@@ -580,19 +608,15 @@ struct RouterView: View {
                         Label("متقدم", systemImage: "slider.horizontal.3")
                     }
                     .buttonStyle(SecondaryGlassButtonStyle())
-                    Button { router.webView.reload() } label: {
+                    Button { router.open(ip: ip) } label: {
                         Image(systemName: "arrow.clockwise").frame(width: 20)
                     }
                     .buttonStyle(SecondaryGlassButtonStyle())
-                    .accessibilityLabel("تحديث")
+                    .accessibilityLabel("فتح الصفحة")
                 }
             }
 
-            HStack(spacing: 8) {
-                GlassField(placeholder: "192.168.8.1", text: $routerIP)
-                Button("فتح") { hideKeyboard(); router.open(ip: ip) }
-                    .buttonStyle(SecondaryGlassButtonStyle())
-            }
+            RouterCredentialsCard()
 
             GlassCard {
                 Button {
@@ -641,7 +665,7 @@ struct RouterView: View {
                         .buttonStyle(PrimaryGlassButtonStyle())
                         .disabled(router.isBusy || dns1.isEmpty)
                     }
-                    Text("سجّل دخولك في الصفحة تحت بالباسورد حقك أول، بعدين اضغط ثبّت.")
+                    Text("إذا حفظت الباسورد فوق، التطبيق يسجل دخول ويثبّت تلقائي.")
                         .font(.footnote).foregroundColor(Theme.secondaryText)
                 }
             }
@@ -763,7 +787,8 @@ struct RouterAdvancedView: View {
     @State private var loaded = false
 
     private struct ModeOption: Hashable { let code: String; let title: String }
-    private let modes = [ModeOption(code: "00", title: "تلقائي"), ModeOption(code: "03", title: "4G فقط"),
+    private let modes = [ModeOption(code: "00", title: "تلقائي"), ModeOption(code: "0803", title: "5G + 4G"),
+                         ModeOption(code: "08", title: "5G فقط"), ModeOption(code: "03", title: "4G فقط"),
                          ModeOption(code: "0302", title: "4G + 3G"), ModeOption(code: "02", title: "3G فقط")]
 
     var body: some View {
@@ -789,10 +814,15 @@ struct RouterAdvancedView: View {
 
                 LazyVGrid(columns: twoColumns(hSize == .regular), alignment: .leading, spacing: 16) {
                     signalCard
+                    NRSignalCard()
                     modeCard
                     bandCard
+                    NRBandCard()
+                    PortsCard()
+                    DMZCard()
                     infoCard
                     rebootCard
+                    RawInfoCard()
                 }
             }
         }
