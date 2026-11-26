@@ -682,12 +682,12 @@ private func signalNumber(_ s: String?) -> Double? {
     return Double(cleaned)
 }
 
-private struct Quality {
+struct Quality {
     let text: String
     let color: Color
 }
 
-private func quality(_ value: Double?, excellent: Double, good: Double, fair: Double) -> Quality? {
+func quality(_ value: Double?, excellent: Double, good: Double, fair: Double) -> Quality? {
     guard let v = value else { return nil }
     if v >= excellent { return Quality(text: "ممتاز", color: Theme.green) }
     if v >= good { return Quality(text: "جيد", color: Theme.mint) }
