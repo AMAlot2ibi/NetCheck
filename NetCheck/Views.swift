@@ -617,6 +617,7 @@ struct RouterView: View {
     @State private var showDNS = false
     @State private var showAdvanced = false
     @State private var showLog = false
+    @State private var showModes = false
 
     private var ip: String { routerIP.isEmpty ? "192.168.8.1" : routerIP }
 
@@ -698,6 +699,21 @@ struct RouterView: View {
                 }
             }
 
+            Button { showModes = true } label: {
+                HStack {
+                    Image(systemName: "antenna.radiowaves.left.and.right").foregroundColor(Theme.cyan)
+                    Text("وضع الشبكة والنطاقات").font(.system(size: 16, weight: .semibold))
+                    Spacer()
+                    Text(RouterController.modeName(router.netMode["NetworkMode"]))
+                        .font(.system(size: 13, weight: .semibold)).foregroundColor(Theme.green)
+                    Image(systemName: "chevron.left")
+                }
+                .foregroundColor(.white)
+                .padding(16)
+                .glass(cornerRadius: 24)
+            }
+            .buttonStyle(.plain)
+
             if let s = router.status {
                 Text(s)
                     .font(.footnote)
@@ -756,6 +772,10 @@ struct RouterView: View {
         }
         .sheet(isPresented: $showAdvanced) {
             RouterAdvancedView()
+                .environmentObject(router)
+        }
+        .sheet(isPresented: $showModes) {
+            NetworkModeView()
                 .environmentObject(router)
         }
         .sheet(isPresented: $showLog) {
@@ -819,9 +839,9 @@ struct RouterAdvancedView: View {
     @State private var loaded = false
 
     private struct ModeOption: Hashable { let code: String; let title: String }
-    private let modes = [ModeOption(code: "00", title: "تلقائي"), ModeOption(code: "0803", title: "5G + 4G"),
-                         ModeOption(code: "08", title: "5G فقط"), ModeOption(code: "03", title: "4G فقط"),
-                         ModeOption(code: "0302", title: "4G + 3G"), ModeOption(code: "02", title: "3G فقط")]
+    private let modes = [ModeOption(code: "00", title: "تلقائي"), ModeOption(code: "04", title: "5G NSA"),
+                         ModeOption(code: "05", title: "5G SA"), ModeOption(code: "06", title: "NSA + SA"),
+                         ModeOption(code: "03", title: "4G فقط"), ModeOption(code: "0302", title: "4G + 3G")]
 
     var body: some View {
         ZStack {

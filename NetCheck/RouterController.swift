@@ -430,6 +430,71 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         if case .ok(let d) = await apiGet("/api/security/dmz") { dmz = d }
     }
 
+    // MARK: وضع الشبكة والنطاقات (المخفية في صفحة الراوتر)
+
+    struct BandOption: Identifiable, Hashable {
+        var id: String { "\(label)-\(mask)" }
+        let label: String
+        let mask: UInt64
+    }
+
+    @Published var accessModes: [String] = []
+    @Published var lteOptions: [BandOption] = []
+    @Published var nrOptions: [BandOption] = []
+    @Published var modesLoading = false
+
+    static func modeName(_ code: String?) -> String {
+        switch code ?? "" {
+        case "00": return "تلقائي"
+        case "03": return "4G فقط"
+        case "04": return "5G NSA"
+        case "05": return "5G SA"
+        case "06": return "NSA + SA"
+        case "0302": return "4G + 3G"
+        case "02": return "3G فقط"
+        case "": return "—"
+        default: return "غير معروف"
+        }
+    }
+
+    private static func bandLabel(_ name: String, nr: Bool) -> String {
+        let nums = name.split(whereSeparator: { !$0.isNumber })
+        guard let n = nums.last else { return name }
+        return (nr ? "n" : "B") + n
+    }
+
+    func loadNetworkModes() async {
+        modesLoading = true
+        defer { modesLoading = false }
+        _ = handle(await apiGet("/api/net/net-mode")) { netMode = $0 }
+        let json = await withSession { await self.runJS(Self.modeListJS, args: [:]) }
+        guard let data = json.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        accessModes = obj["access"] as? [String] ?? []
+        let lists = obj["lists"] as? [String: [[String: String]]] ?? [:]
+        func options(_ items: [[String: String]], nr: Bool) -> [BandOption] {
+            items.compactMap { d in
+                guard let v = d["value"], let mask = UInt64(v, radix: 16), mask != 0,
+                      !v.uppercased().hasPrefix("7FFFFFFF"), !v.uppercased().hasPrefix("3FFFFFFF") else { return nil }
+                return BandOption(label: Self.bandLabel(d["name"] ?? v, nr: nr), mask: mask)
+            }
+        }
+        let lteKey = lists.keys.first { $0.lowercased().contains("lte") }
+        let nrKey = lists.keys.first { $0.lowercased().contains("nr") }
+        lteOptions = lteKey.map { options(lists[$0] ?? [], nr: false) } ?? []
+        nrOptions = nrKey.map { options(lists[$0] ?? [], nr: true) } ?? []
+        if lteOptions.isEmpty {
+            lteOptions = RouterBands.common.map { BandOption(label: "B\($0)", mask: UInt64(1) << UInt64($0 - 1)) }
+        }
+    }
+
+    func setBandMask(key: String, mask: String) async {
+        advancedStatus = "جاري تثبيت النطاقات..."
+        let r = await updateFields("/api/net/net-mode", [key: mask])
+        advancedStatus = describe(r, success: "✅ تم تثبيت النطاقات. إذا انقطع النت اضغط \"الكل\".")
+        _ = handle(await apiGet("/api/net/net-mode")) { netMode = $0 }
+    }
+
     // MARK: 5G
 
     /// اسم حقل باندات 5G في الراوتر (يختلف حسب الموديل)
@@ -649,6 +714,26 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
     pw.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', keyCode: 13, which: 13, bubbles: true }));
     if (pw.form && pw.form.requestSubmit) pw.form.requestSubmit();
     return 'ENTER';
+    """
+
+    static let modeListJS = """
+    try {
+      const r = await fetch('/api/net/net-mode-list', { credentials: 'include', cache: 'no-store' });
+      const doc = new DOMParser().parseFromString(await r.text(), 'text/xml');
+      const code = doc.querySelector('error code')?.textContent;
+      if (code) return (code === '100003' || code === '125002') ? 'ERR_LOGIN' : 'ERR_READ ' + code;
+      const access = Array.from(doc.querySelectorAll('AccessList > Access')).map(e => e.textContent.trim());
+      const lists = {};
+      doc.querySelectorAll('*').forEach(el => {
+        if (/BandList$/i.test(el.tagName)) {
+          lists[el.tagName] = Array.from(el.children).map(c => ({
+            name: (c.querySelector('Name')?.textContent || '').trim(),
+            value: (c.querySelector('Value')?.textContent || '').trim()
+          }));
+        }
+      });
+      return JSON.stringify({ access, lists });
+    } catch (e) { return 'ERR_NOAPI'; }
     """
 
     static let listForwardsJS = """

@@ -494,3 +494,139 @@ struct NetLogView: View {
         .environment(\.layoutDirection, .rightToLeft)
     }
 }
+
+// MARK: - وضع الشبكة (NSA / SA) والنطاقات
+
+struct NetworkModeView: View {
+    @EnvironmentObject var router: RouterController
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var selLTE: Set<UInt64> = []
+    @State private var selNR: Set<UInt64> = []
+
+    private struct Option: Hashable { let code: String; let title: String }
+    private let options = [Option(code: "00", title: "تلقائي"), Option(code: "04", title: "NSA"),
+                           Option(code: "05", title: "SA"), Option(code: "06", title: "NSA + SA"),
+                           Option(code: "03", title: "4G فقط")]
+
+    private var current: String? { router.netMode["NetworkMode"] }
+    private var nrKey: String? { router.nrBandKey }
+
+    private func syncSelection() {
+        let lte = router.netMode["LTEBand"] ?? ""
+        if lte.uppercased().hasPrefix("7FFFFFFF") || lte.isEmpty {
+            selLTE = Set(router.lteOptions.map(\.mask))
+        } else if let v = UInt64(lte, radix: 16) {
+            selLTE = Set(router.lteOptions.filter { v & $0.mask != 0 }.map(\.mask))
+        }
+        if let k = nrKey, let raw = router.netMode[k] {
+            if raw.uppercased().hasPrefix("7FFFFFFF") {
+                selNR = Set(router.nrOptions.map(\.mask))
+            } else if let v = UInt64(raw, radix: 16) {
+                selNR = Set(router.nrOptions.filter { v & $0.mask != 0 }.map(\.mask))
+            }
+        }
+    }
+
+    private func mask(_ sel: Set<UInt64>, all: [RouterController.BandOption]) -> String {
+        if sel.count == all.count { return RouterBands.allMask }
+        return String(sel.reduce(UInt64(0)) { $0 | $1 }, radix: 16, uppercase: true)
+    }
+
+    var body: some View {
+        ZStack {
+            GlassBackground()
+            ScreenScroll {
+                ScreenHeader(title: "وضع الشبكة", subtitle: "الإعدادات المخفية في صفحة الراوتر") {
+                    Button("تم") { presentationMode.wrappedValue.dismiss() }
+                        .buttonStyle(SecondaryGlassButtonStyle())
+                }
+
+                if router.modesLoading { ProgressView().tint(.white).frame(maxWidth: .infinity) }
+                if let e = router.advancedError {
+                    Text(e).font(.footnote).foregroundColor(Theme.orange)
+                }
+                if let s = router.advancedStatus {
+                    Text(s).font(.footnote).foregroundColor(.white)
+                }
+
+                GlassCard(title: "وضع الشبكة", icon: "antenna.radiowaves.left.and.right") {
+                    InfoRow(label: "الحالي", value: "\(RouterController.modeName(current)) (\(current ?? "—"))")
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        ForEach(options, id: \.self) { o in
+                            Button {
+                                Task { await router.setNetworkMode(o.code) }
+                            } label: {
+                                Text(o.title)
+                                    .font(.system(size: 14, weight: current == o.code ? .bold : .regular))
+                                    .foregroundColor(.white)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .glass(cornerRadius: 14, highlighted: current == o.code)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    if !router.accessModes.isEmpty {
+                        Text("راوترك يقول إنه يدعم: " + router.accessModes.map { "\(RouterController.modeName($0)) (\($0))" }.joined(separator: "، "))
+                            .font(.footnote).foregroundColor(Theme.secondaryText)
+                    }
+                    Text("NSA: 5G مع 4G (الأشهر). SA: 5G فقط بدون 4G (أقل بنق إذا الشبكة تدعمه). إذا انقطع النت ارجع \"تلقائي\".")
+                        .font(.footnote).foregroundColor(Theme.secondaryText)
+                }
+
+                bandCard(title: "نطاقات 4G", options: router.lteOptions, selection: $selLTE) {
+                    Task { await router.setBandMask(key: "LTEBand", mask: mask(selLTE, all: router.lteOptions)) }
+                }
+
+                if let k = nrKey, !router.nrOptions.isEmpty {
+                    bandCard(title: "نطاقات 5G", options: router.nrOptions, selection: $selNR) {
+                        Task { await router.setBandMask(key: k, mask: mask(selNR, all: router.nrOptions)) }
+                    }
+                } else {
+                    NRBandCard()
+                }
+
+                RawInfoCard()
+            }
+        }
+        .preferredColorScheme(.dark)
+        .environment(\.layoutDirection, .rightToLeft)
+        .task {
+            await router.loadNetworkModes()
+            syncSelection()
+        }
+        .onReceive(router.$netMode) { _ in syncSelection() }
+    }
+
+    private func bandCard(title: String, options: [RouterController.BandOption],
+                          selection: Binding<Set<UInt64>>, apply: @escaping () -> Void) -> some View {
+        GlassCard(title: title, icon: "dot.radiowaves.left.and.right") {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+                ForEach(options) { b in
+                    let on = selection.wrappedValue.contains(b.mask)
+                    Button {
+                        if on { selection.wrappedValue.remove(b.mask) } else { selection.wrappedValue.insert(b.mask) }
+                    } label: {
+                        Text(b.label)
+                            .font(.system(size: 14, weight: on ? .bold : .regular, design: .rounded))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .glass(cornerRadius: 12, highlighted: on)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            HStack(spacing: 8) {
+                Button("الكل") {
+                    selection.wrappedValue = Set(options.map(\.mask))
+                    apply()
+                }
+                .buttonStyle(SecondaryGlassButtonStyle())
+                Button("ثبّت المختار") { apply() }
+                    .buttonStyle(PrimaryGlassButtonStyle())
+                    .disabled(selection.wrappedValue.isEmpty)
+            }
+            Text("المضيء هو المفعّل حاليًا في الراوتر.")
+                .font(.footnote).foregroundColor(Theme.secondaryText)
+        }
+    }
+}
