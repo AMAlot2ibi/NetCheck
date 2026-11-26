@@ -44,9 +44,11 @@ struct RootView: View {
             .transition(.opacity)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            GlassTabBar(selection: $router.selectedTab)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 6)
+            if !(tab == .router && router.fullScreen) {
+                GlassTabBar(selection: $router.selectedTab)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 6)
+            }
         }
         .preferredColorScheme(.dark)
         .environment(\.layoutDirection, .rightToLeft)
@@ -564,13 +566,14 @@ struct RouterView: View {
     @AppStorage("routerIP") private var routerIP = "192.168.8.1"
     @AppStorage("dns1") private var dns1 = "1.1.1.1"
     @AppStorage("dns2") private var dns2 = "1.0.0.1"
-    @State private var showDNS = true
+    @State private var showDNS = false
     @State private var showAdvanced = false
 
     private var ip: String { routerIP.isEmpty ? "192.168.8.1" : routerIP }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+          if !router.fullScreen {
             ScreenHeader(title: "الراوتر", subtitle: "سجّل دخولك وثبّت الـ DNS") {
                 HStack(spacing: 8) {
                     Button { showAdvanced = true } label: {
@@ -650,19 +653,51 @@ struct RouterView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
+          }
 
-            ZStack {
+            ZStack(alignment: .topLeading) {
                 WebViewContainer(webView: router.webView)
-                if router.isLoading { ProgressView().tint(.white) }
+                if router.isLoading { ProgressView().tint(.gray).frame(maxWidth: .infinity, maxHeight: .infinity) }
+                HStack(spacing: 8) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.25)) { router.fullScreen.toggle() }
+                    } label: {
+                        Image(systemName: router.fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 40, height: 40)
+                            .background(Circle().fill(Color.black.opacity(0.55)))
+                    }
+                    .accessibilityLabel(router.fullScreen ? "تصغير" : "تكبير")
+                    if router.fullScreen {
+                        Button { router.webView.goBack() } label: {
+                            Image(systemName: "chevron.forward")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundColor(.white)
+                                .frame(width: 40, height: 40)
+                                .background(Circle().fill(Color.black.opacity(0.55)))
+                        }
+                        .accessibilityLabel("رجوع")
+                        Button { router.webView.reload() } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundColor(.white)
+                                .frame(width: 40, height: 40)
+                                .background(Circle().fill(Color.black.opacity(0.55)))
+                        }
+                        .accessibilityLabel("تحديث")
+                    }
+                }
+                .padding(10)
             }
             .frame(minHeight: 260, maxHeight: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: router.fullScreen ? 16 : 24, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.white.opacity(0.2), lineWidth: 1))
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 12)
+        .padding(.horizontal, router.fullScreen ? 6 : 20)
+        .padding(.top, router.fullScreen ? 0 : 12)
         .padding(.bottom, 8)
-        .frame(maxWidth: 920)
+        .frame(maxWidth: router.fullScreen ? .infinity : 920)
         .frame(maxWidth: .infinity)
         .onAppear {
             if router.webView.url == nil { router.open(ip: ip) }

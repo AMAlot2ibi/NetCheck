@@ -4,20 +4,26 @@ import UIKit
 
 /// يفتح صفحة الراوتر داخل التطبيق، وبعد ما تسجل دخول يقدر يثبت الـ DNS
 @MainActor
-final class RouterController: NSObject, ObservableObject, WKNavigationDelegate {
+final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
     @Published var selectedTab = 0
     @Published var status: String?
     @Published var isBusy = false
     @Published var isLoading = false
+    @Published var fullScreen = false
 
     let webView: WKWebView
 
     override init() {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .default()
+        // نسخة الكمبيوتر من صفحة الراوتر (الجوال يحولك لإعلان تطبيق هواوي)
+        cfg.defaultWebpagePreferences.preferredContentMode = .desktop
+        cfg.preferences.javaScriptCanOpenWindowsAutomatically = true
         webView = WKWebView(frame: .zero, configuration: cfg)
+        webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
         super.init()
         webView.navigationDelegate = self
+        webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
     }
 
@@ -160,7 +166,50 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { isLoading = false }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         isLoading = false
+        // -999 = الصفحة انتقلت لصفحة ثانية قبل ما تكمل، مو خطأ
+        if (error as NSError).code == NSURLErrorCancelled { return }
         status = "⚠️ ما قدرت أفتح صفحة الراوتر: \(error.localizedDescription). تأكد إنك على واي فاي الراوتر ومن الـ IP."
+    }
+
+    // روابط "تفتح في نافذة جديدة" نفتحها في نفس الصفحة
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if navigationAction.targetFrame == nil || navigationAction.targetFrame?.isMainFrame == false {
+            webView.load(navigationAction.request)
+        }
+        return nil
+    }
+
+    // رسائل التنبيه والتأكيد اللي تطلعها صفحة الراوتر
+    private func presentAlert(_ alert: UIAlertController) {
+        let scene = UIApplication.shared.connectedScenes.first { $0.activationState == .foregroundActive } as? UIWindowScene
+        var top = scene?.windows.first { $0.isKeyWindow }?.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        top?.present(alert, animated: true)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let a = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "تم", style: .default) { _ in completionHandler() })
+        presentAlert(a)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let a = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "إلغاء", style: .cancel) { _ in completionHandler(false) })
+        a.addAction(UIAlertAction(title: "موافق", style: .default) { _ in completionHandler(true) })
+        presentAlert(a)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        let a = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
+        a.addTextField { $0.text = defaultText }
+        a.addAction(UIAlertAction(title: "إلغاء", style: .cancel) { _ in completionHandler(nil) })
+        a.addAction(UIAlertAction(title: "موافق", style: .default) { _ in completionHandler(a.textFields?.first?.text) })
+        presentAlert(a)
     }
 
     /// بعض الراوترات تستخدم HTTPS بشهادة ذاتية — نقبلها للعناوين المحلية فقط
