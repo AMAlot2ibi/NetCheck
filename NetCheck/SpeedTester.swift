@@ -340,12 +340,24 @@ final class SpeedTester: ObservableObject {
         }
     }
 
+    private var task: Task<Void, Never>?
+
+    func start() {
+        guard !isRunning else { return }
+        task = Task { await run() }
+    }
+
+    func stop() {
+        task?.cancel()
+    }
+
     func run() async {
         pingMs = nil; jitterMs = nil; downloadMbps = nil; uploadMbps = nil; notice = nil
         do {
             phase = .finding
             serverLabel = region == .auto ? "يدور أقرب سيرفر لك..." : "يدور سيرفر في \(region.title)..."
             let server = await resolveServer()
+            try Task.checkCancellation()
             serverLabel = server.label
             phase = .ping
             try await measurePing(server)
@@ -355,8 +367,14 @@ final class SpeedTester: ObservableObject {
             uploadMbps = try await measureTransfer(upload: true, server: server)
             phase = .done
         } catch {
-            phase = .failed(error.localizedDescription)
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                phase = .idle
+                notice = "تم إيقاف الاختبار."
+            } else {
+                phase = .failed(error.localizedDescription)
+            }
         }
+        task = nil
         liveMbps = 0
     }
 
@@ -391,6 +409,7 @@ final class SpeedTester: ObservableObject {
         _ = await TCPPing.once(host: server.pingHost, port: server.pingPort)   // تسخين DNS
         var tcpSamples: [Double] = []
         for _ in 0..<15 {
+            try Task.checkCancellation()
             if let v = await TCPPing.once(host: server.pingHost, port: server.pingPort) { tcpSamples.append(v) }
         }
         if tcpSamples.count >= 5 {

@@ -235,15 +235,18 @@ struct SpeedView: View {
 
     private var startButton: some View {
         Button {
-            Task { await tester.run() }
+            if tester.isRunning { tester.stop() } else { tester.start() }
         } label: {
             HStack(spacing: 8) {
-                if tester.isRunning { ProgressView().tint(Theme.base) }
-                Text(tester.isRunning ? tester.phaseTitle : "ابدأ الاختبار")
+                if tester.isRunning {
+                    Image(systemName: "stop.fill")
+                    Text("إيقاف الاختبار")
+                } else {
+                    Text("ابدأ الاختبار")
+                }
             }
         }
         .buttonStyle(PrimaryGlassButtonStyle())
-        .disabled(tester.isRunning)
     }
 }
 
