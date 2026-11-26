@@ -4,7 +4,7 @@ import UIKit
 // MARK: - التبويبات
 
 enum AppTab: Int, CaseIterable {
-    case speed, playstation, dns, router
+    case speed, router, playstation, dns
 
     var title: String {
         switch self {
