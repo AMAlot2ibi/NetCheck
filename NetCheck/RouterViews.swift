@@ -36,7 +36,8 @@ struct RouterCredentialsCard: View {
                 GlassField(placeholder: "192.168.8.1", text: $routerIP)
                 HStack(spacing: 8) {
                     Button("هواوي") { routerIP = "192.168.8.1" }
-                    Button("NetDuma") { routerIP = "192.168.77.1"; routerUser = "admin" }
+                    Button("NetDuma R1") { routerIP = "192.168.88.1"; routerUser = "Netduma R1" }
+                    Button("R2/R3") { routerIP = "192.168.77.1"; routerUser = "admin" }
                 }
                 .buttonStyle(SecondaryGlassButtonStyle())
                 FieldLabel("اسم المستخدم (غالبًا admin)")
@@ -430,5 +431,66 @@ struct CurrentDNSCard: View {
         .task {
             if router.currentDNS.isEmpty && router.hasSavedPassword { await router.loadCurrentDNS() }
         }
+    }
+}
+
+// MARK: - سجل الأوامر
+
+struct NetLogView: View {
+    @EnvironmentObject var router: RouterController
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var copied = false
+
+    var body: some View {
+        ZStack {
+            GlassBackground()
+            VStack(alignment: .leading, spacing: 12) {
+                ScreenHeader(title: "سجل الأوامر", subtitle: "\(router.netLog.count) أمر") {
+                    Button("تم") { presentationMode.wrappedValue.dismiss() }
+                        .buttonStyle(SecondaryGlassButtonStyle())
+                }
+                GlassCard {
+                    Toggle(isOn: $router.recording) {
+                        HStack(spacing: 8) {
+                            Circle().fill(router.recording ? Color.red : Theme.secondaryText).frame(width: 10, height: 10)
+                            Text(router.recording ? "يسجّل الحين" : "التسجيل موقف")
+                                .font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
+                        }
+                    }
+                    .tint(.red)
+                    Text("١) شغّل التسجيل  ٢) ارجع لصفحة NetDuma وغيّر الدائرة في الـ Geo-Filter وحرّكها  ٣) ارجع هنا واضغط انسخ وأرسله لي. الباسوردات تنخفى تلقائي.")
+                        .font(.footnote).foregroundColor(Theme.secondaryText)
+                    HStack(spacing: 8) {
+                        Button(copied ? "تم النسخ ✓" : "انسخ الكل") {
+                            UIPasteboard.general.string = router.netLog.joined(separator: "\n\n")
+                            copied = true
+                        }
+                        .buttonStyle(PrimaryGlassButtonStyle())
+                        .disabled(router.netLog.isEmpty)
+                        Button("امسح") { router.netLog.removeAll(); copied = false }
+                            .buttonStyle(SecondaryGlassButtonStyle())
+                    }
+                }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(router.netLog.enumerated().reversed()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundColor(.white)
+                                .lineLimit(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(10)
+                                .glass(cornerRadius: 12)
+                                .environment(\.layoutDirection, .leftToRight)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .frame(maxWidth: 920)
+        }
+        .preferredColorScheme(.dark)
+        .environment(\.layoutDirection, .rightToLeft)
     }
 }

@@ -5,7 +5,7 @@ import Security
 
 /// يفتح صفحة الراوتر داخل التطبيق، وبعد ما تسجل دخول يقدر يثبت الـ DNS
 @MainActor
-final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
+final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     @Published var selectedTab = 0
     @Published var status: String?
     @Published var isBusy = false
@@ -20,12 +20,29 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         // نسخة الكمبيوتر من صفحة الراوتر (الجوال يحولك لإعلان تطبيق هواوي)
         cfg.defaultWebpagePreferences.preferredContentMode = .desktop
         cfg.preferences.javaScriptCanOpenWindowsAutomatically = true
+        let hook = WKUserScript(source: Self.netLogHookJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        cfg.userContentController.addUserScript(hook)
+        let proxy = WeakScriptHandler()
+        cfg.userContentController.add(proxy, name: "netlog")
         webView = WKWebView(frame: .zero, configuration: cfg)
         webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
         super.init()
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
+        proxy.target = self
+    }
+
+    // MARK: سجل الأوامر (عشان نعرف أوامر صفحة الراوتر، مثل Geo-Filter في NetDuma)
+
+    @Published var recording = false
+    @Published var netLog: [String] = []
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard recording, let text = message.body as? String else { return }
+        let time = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
+        netLog.append("[\(time)] \(text)")
+        if netLog.count > 400 { netLog.removeFirst(netLog.count - 400) }
     }
 
     func open(ip: String) {
@@ -506,6 +523,50 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
 
     // MARK: سكربتات هواوي HiLink (تشتغل داخل جلسة الدخول)
 
+    static let netLogHookJS = """
+    (function () {
+      if (window.__ncHooked) return; window.__ncHooked = true;
+      const send = (o) => { try { window.webkit.messageHandlers.netlog.postMessage(JSON.stringify(o)); } catch (e) {} };
+      const mask = (s) => typeof s !== 'string' ? s : s
+        .replace(/("?(pass(word)?|pwd|passwd)"?\\s*[:=]\\s*"?)[^"&,}<]*/gi, '$1***')
+        .replace(/(<(Password|password)>)[^<]*/g, '$1***');
+      const cut = (s) => (typeof s === 'string' && s.length > 3000) ? s.slice(0, 3000) + '…' : s;
+      const bodyText = (b) => typeof b === 'string' ? b : (b instanceof URLSearchParams ? b.toString() : (b ? '[' + (b.constructor && b.constructor.name) + ']' : ''));
+      const of = window.fetch;
+      if (of) window.fetch = async function (input, init) {
+        const url = typeof input === 'string' ? input : (input && input.url);
+        const method = (init && init.method) || (input && input.method) || 'GET';
+        const body = bodyText(init && init.body);
+        const res = await of.apply(this, arguments);
+        try { const t = await res.clone().text(); send({ t: 'fetch', method, url, body: cut(mask(body)), status: res.status, resp: cut(mask(t)) }); } catch (e) {}
+        return res;
+      };
+      const oo = XMLHttpRequest.prototype.open, os = XMLHttpRequest.prototype.send;
+      XMLHttpRequest.prototype.open = function (m, u) { this.__nc = { method: m, url: u }; return oo.apply(this, arguments); };
+      XMLHttpRequest.prototype.send = function (b) {
+        const info = this.__nc || {};
+        this.addEventListener('loadend', () => {
+          let r = ''; try { r = typeof this.response === 'string' ? this.response : JSON.stringify(this.response); } catch (e) {}
+          send({ t: 'xhr', method: info.method, url: info.url, body: cut(mask(bodyText(b))), status: this.status, resp: cut(mask(r)) });
+        });
+        return os.apply(this, arguments);
+      };
+      const OWS = window.WebSocket;
+      if (OWS) {
+        const W = function (u, p) {
+          const ws = p ? new OWS(u, p) : new OWS(u);
+          send({ t: 'ws-open', url: String(u) });
+          const s = ws.send;
+          ws.send = function (d) { send({ t: 'ws-send', url: String(u), body: cut(mask(typeof d === 'string' ? d : '[binary]')) }); return s.apply(ws, arguments); };
+          ws.addEventListener('message', (e) => send({ t: 'ws-recv', url: String(u), resp: cut(mask(typeof e.data === 'string' ? e.data : '[binary]')) }));
+          return ws;
+        };
+        W.prototype = OWS.prototype; W.CONNECTING = 0; W.OPEN = 1; W.CLOSING = 2; W.CLOSED = 3;
+        window.WebSocket = W;
+      }
+    })();
+    """
+
     static let apiGetJS = """
     try {
       const r = await fetch(PATH, { credentials: 'include', cache: 'no-store' });
@@ -764,5 +825,13 @@ struct GamePreset: Identifiable, Hashable {
             }
         }
         return out
+    }
+}
+
+/// يمنع الدوران في الذاكرة بين صفحة الويب والتطبيق
+final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
     }
 }

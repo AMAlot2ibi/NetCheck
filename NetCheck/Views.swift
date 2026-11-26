@@ -616,6 +616,7 @@ struct RouterView: View {
     @AppStorage("dns2") private var dns2 = "1.0.0.1"
     @State private var showDNS = false
     @State private var showAdvanced = false
+    @State private var showLog = false
 
     private var ip: String { routerIP.isEmpty ? "192.168.8.1" : routerIP }
 
@@ -628,6 +629,13 @@ struct RouterView: View {
                         Label("متقدم", systemImage: "slider.horizontal.3")
                     }
                     .buttonStyle(SecondaryGlassButtonStyle())
+                    Button { showLog = true } label: {
+                        Image(systemName: router.recording ? "record.circle.fill" : "record.circle")
+                            .foregroundColor(router.recording ? .red : .white)
+                            .frame(width: 20)
+                    }
+                    .buttonStyle(SecondaryGlassButtonStyle())
+                    .accessibilityLabel("سجل الأوامر")
                     Button { router.open(ip: ip) } label: {
                         Image(systemName: "arrow.clockwise").frame(width: 20)
                     }
@@ -748,6 +756,10 @@ struct RouterView: View {
         }
         .sheet(isPresented: $showAdvanced) {
             RouterAdvancedView()
+                .environmentObject(router)
+        }
+        .sheet(isPresented: $showLog) {
+            NetLogView()
                 .environmentObject(router)
         }
     }
