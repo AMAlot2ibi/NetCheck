@@ -565,17 +565,24 @@ struct RouterView: View {
     @AppStorage("dns1") private var dns1 = "1.1.1.1"
     @AppStorage("dns2") private var dns2 = "1.0.0.1"
     @State private var showDNS = true
+    @State private var showAdvanced = false
 
     private var ip: String { routerIP.isEmpty ? "192.168.8.1" : routerIP }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ScreenHeader(title: "الراوتر", subtitle: "سجّل دخولك وثبّت الـ DNS") {
-                Button { router.webView.reload() } label: {
-                    Image(systemName: "arrow.clockwise").frame(width: 20)
+                HStack(spacing: 8) {
+                    Button { showAdvanced = true } label: {
+                        Label("متقدم", systemImage: "slider.horizontal.3")
+                    }
+                    .buttonStyle(SecondaryGlassButtonStyle())
+                    Button { router.webView.reload() } label: {
+                        Image(systemName: "arrow.clockwise").frame(width: 20)
+                    }
+                    .buttonStyle(SecondaryGlassButtonStyle())
+                    .accessibilityLabel("تحديث")
                 }
-                .buttonStyle(SecondaryGlassButtonStyle())
-                .accessibilityLabel("تحديث")
             }
 
             HStack(spacing: 8) {
@@ -659,6 +666,215 @@ struct RouterView: View {
         .frame(maxWidth: .infinity)
         .onAppear {
             if router.webView.url == nil { router.open(ip: ip) }
+        }
+        .sheet(isPresented: $showAdvanced) {
+            RouterAdvancedView()
+                .environmentObject(router)
+        }
+    }
+}
+
+// MARK: - إعدادات الراوتر المتقدمة
+
+private func signalNumber(_ s: String?) -> Double? {
+    guard let s else { return nil }
+    let cleaned = s.filter { "-0123456789.".contains($0) }
+    return Double(cleaned)
+}
+
+private struct Quality {
+    let text: String
+    let color: Color
+}
+
+private func quality(_ value: Double?, excellent: Double, good: Double, fair: Double) -> Quality? {
+    guard let v = value else { return nil }
+    if v >= excellent { return Quality(text: "ممتاز", color: Theme.green) }
+    if v >= good { return Quality(text: "جيد", color: Theme.mint) }
+    if v >= fair { return Quality(text: "متوسط", color: Theme.orange) }
+    return Quality(text: "ضعيف", color: .red)
+}
+
+struct SignalTile: View {
+    let title: String
+    let raw: String?
+    let q: Quality?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.system(size: 12, weight: .medium)).foregroundColor(Theme.secondaryText)
+            Text(raw ?? "—")
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(.white)
+                .environment(\.layoutDirection, .leftToRight)
+                .numericTransition()
+            if let q {
+                Text(q.text).font(.system(size: 12, weight: .semibold)).foregroundColor(q.color)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .glass(cornerRadius: 18)
+    }
+}
+
+struct RouterAdvancedView: View {
+    @EnvironmentObject var router: RouterController
+    @Environment(\.presentationMode) private var presentationMode
+    @Environment(\.horizontalSizeClass) private var hSize
+    @State private var selectedBands: Set<Int> = []
+    @State private var confirmReboot = false
+    @State private var loaded = false
+
+    private struct ModeOption: Hashable { let code: String; let title: String }
+    private let modes = [ModeOption(code: "00", title: "تلقائي"), ModeOption(code: "03", title: "4G فقط"),
+                         ModeOption(code: "0302", title: "4G + 3G"), ModeOption(code: "02", title: "3G فقط")]
+
+    var body: some View {
+        ZStack {
+            GlassBackground()
+            ScreenScroll {
+                ScreenHeader(title: "إعدادات متقدمة", subtitle: router.operatorName ?? "راوتر هواوي") {
+                    Button("تم") { presentationMode.wrappedValue.dismiss() }
+                        .buttonStyle(SecondaryGlassButtonStyle())
+                }
+
+                if let e = router.advancedError {
+                    GlassCard(title: "تنبيه", icon: "exclamationmark.triangle.fill", highlighted: true) {
+                        Text(e).font(.system(size: 15)).foregroundColor(.white)
+                        Button("أعد المحاولة") { Task { await router.loadAdvanced() } }
+                            .buttonStyle(SecondaryGlassButtonStyle())
+                    }
+                }
+
+                if let s = router.advancedStatus {
+                    Text(s).font(.footnote).foregroundColor(.white)
+                }
+
+                LazyVGrid(columns: twoColumns(hSize == .regular), alignment: .leading, spacing: 16) {
+                    signalCard
+                    modeCard
+                    bandCard
+                    infoCard
+                    rebootCard
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .environment(\.layoutDirection, .rightToLeft)
+        .task {
+            await router.loadAdvanced()
+            selectedBands = RouterBands.parse(router.netMode["LTEBand"])
+            loaded = true
+            // تحديث الإشارة كل ثانيتين طول ما الصفحة مفتوحة
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                if router.advancedError == nil { await router.refreshSignal() }
+            }
+        }
+        .confirmationDialog("إعادة تشغيل الراوتر؟", isPresented: $confirmReboot, titleVisibility: .visible) {
+            Button("إعادة التشغيل", role: .destructive) { Task { await router.rebootRouter() } }
+            Button("إلغاء", role: .cancel) {}
+        } message: {
+            Text("النت بينقطع حوالي دقيقتين.")
+        }
+    }
+
+    private var signalCard: some View {
+        let sig = router.signal
+        return GlassCard(title: "الإشارة (مباشر)", icon: "antenna.radiowaves.left.and.right") {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                SignalTile(title: "RSRP", raw: sig["rsrp"], q: quality(signalNumber(sig["rsrp"]), excellent: -80, good: -90, fair: -100))
+                SignalTile(title: "SINR", raw: sig["sinr"], q: quality(signalNumber(sig["sinr"]), excellent: 20, good: 13, fair: 0))
+                SignalTile(title: "RSRQ", raw: sig["rsrq"], q: quality(signalNumber(sig["rsrq"]), excellent: -10, good: -15, fair: -20))
+                SignalTile(title: "RSSI", raw: sig["rssi"], q: nil)
+            }
+            VStack(spacing: 8) {
+                InfoRow(label: "الباند", value: sig["band"].map { "B\($0)" } ?? "—")
+                InfoRow(label: "PCI", value: sig["pci"] ?? "—")
+                InfoRow(label: "Cell ID", value: sig["cell_id"] ?? "—")
+                if let dl = sig["dlbandwidth"] { InfoRow(label: "عرض النطاق", value: dl) }
+            }
+            Text("حرّك الراوتر وراقب SINR و RSRP: كل ما زادت الأرقام (أقرب للصفر في RSRP) كان أفضل.")
+                .font(.footnote).foregroundColor(Theme.secondaryText)
+        }
+    }
+
+    private var modeCard: some View {
+        let current = router.netMode["NetworkMode"]
+        return GlassCard(title: "وضع الشبكة", icon: "chart.bar.fill") {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                ForEach(modes, id: \.self) { m in
+                    Button {
+                        Task { await router.setNetworkMode(m.code) }
+                    } label: {
+                        Text(m.title)
+                            .font(.system(size: 14, weight: current == m.code ? .bold : .regular))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .glass(cornerRadius: 14, highlighted: current == m.code)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            if let current, !modes.contains(where: { $0.code == current }) {
+                Text("الوضع الحالي: \(current)").font(.footnote).foregroundColor(Theme.secondaryText)
+            }
+        }
+    }
+
+    private var bandCard: some View {
+        GlassCard(title: "قفل الباند (LTE)", icon: "lock.fill") {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 8) {
+                ForEach(RouterBands.common, id: \.self) { b in
+                    let on = selectedBands.contains(b)
+                    Button {
+                        if on { selectedBands.remove(b) } else { selectedBands.insert(b) }
+                    } label: {
+                        Text("B\(b)")
+                            .font(.system(size: 14, weight: on ? .bold : .regular, design: .rounded))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .glass(cornerRadius: 12, highlighted: on)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            HStack(spacing: 8) {
+                Button("الكل") {
+                    selectedBands = Set(RouterBands.common)
+                    Task { await router.setLTEBands(selectedBands) }
+                }
+                .buttonStyle(SecondaryGlassButtonStyle())
+                Button("ثبّت المختار") { Task { await router.setLTEBands(selectedBands) } }
+                    .buttonStyle(PrimaryGlassButtonStyle())
+                    .disabled(!loaded || selectedBands.isEmpty)
+            }
+            Text("تحذير: إذا قفلت على باند ما يغطي منطقتك بينقطع النت. ارجع اضغط \"الكل\".")
+                .font(.footnote).foregroundColor(Theme.orange)
+        }
+    }
+
+    private var infoCard: some View {
+        let d = router.deviceInfo
+        let imei = d["Imei"].map { $0.count > 4 ? "•••• " + String($0.suffix(4)) : $0 }
+        return GlassCard(title: "معلومات الراوتر", icon: "info.circle") {
+            VStack(spacing: 8) {
+                InfoRow(label: "الموديل", value: d["DeviceName"] ?? "—")
+                InfoRow(label: "السوفتوير", value: d["SoftwareVersion"] ?? "—")
+                InfoRow(label: "الهاردوير", value: d["HardwareVersion"] ?? "—")
+                InfoRow(label: "IP الخارجي", value: d["WanIPAddress"] ?? "—")
+                InfoRow(label: "IMEI", value: imei ?? "—")
+            }
+        }
+    }
+
+    private var rebootCard: some View {
+        GlassCard(title: "إعادة تشغيل", icon: "power") {
+            Text("يفيد إذا النت ثقيل أو بعد تغيير الباند.").font(.footnote).foregroundColor(Theme.secondaryText)
+            Button("أعد تشغيل الراوتر") { confirmReboot = true }
+                .buttonStyle(SecondaryGlassButtonStyle())
         }
     }
 }

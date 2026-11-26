@@ -35,7 +35,8 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate {
         defer { isBusy = false }
         status = "جاري التثبيت..."
 
-        let result = await runJS(Self.huaweiSetDNS, args: ["P": primary, "S": secondary])
+        let result = await updateFields("/api/dhcp/settings",
+                                        ["DnsStatus": "0", "PrimaryDns": primary, "SecondaryDns": secondary])
         switch result {
         case "OK":
             status = "✅ تم تثبيت DNS في الراوتر: \(primary) \(secondary)\nأعد اتصال البلايستيشن بالشبكة (أو أطفئه وشغّله) عشان ياخذ الـ DNS الجديد."
@@ -61,6 +62,97 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate {
         }
     }
 
+    // MARK: إعدادات متقدمة (هواوي HiLink)
+
+    @Published var signal: [String: String] = [:]
+    @Published var deviceInfo: [String: String] = [:]
+    @Published var netMode: [String: String] = [:]
+    @Published var operatorName: String?
+    @Published var advancedError: String?
+    @Published var advancedStatus: String?
+
+    enum APIResult { case ok([String: String]), loginRequired, unsupported(String) }
+
+    func apiGet(_ path: String) async -> APIResult {
+        let text = await runJS(Self.apiGetJS, args: ["PATH": path])
+        if text.hasPrefix("ERR_") { return .unsupported(text) }
+        let dict = FlatXMLParser.parse(Data(text.utf8))
+        if text.contains("<error>") {
+            let code = dict["code"] ?? ""
+            return ["100003", "125002", "125003", "108003"].contains(code) ? .loginRequired : .unsupported("خطأ \(code)")
+        }
+        if !text.contains("<response>") { return .unsupported("رد غير مفهوم") }
+        return .ok(dict)
+    }
+
+    /// يقرأ الإعداد، يغيّر الحقول المطلوبة، ويرسله للراوتر
+    func updateFields(_ path: String, _ fields: [String: String]) async -> String {
+        await runJS(Self.tokenJS + Self.updateJS, args: ["PATH": path, "FIELDS": fields])
+    }
+
+    func postRaw(_ path: String, body: String) async -> String {
+        await runJS(Self.tokenJS + Self.postJS, args: ["PATH": path, "BODY": body])
+    }
+
+    private func handle(_ r: APIResult, assign: ([String: String]) -> Void) -> Bool {
+        switch r {
+        case .ok(let d): assign(d); return true
+        case .loginRequired: advancedError = "سجّل دخول في صفحة الراوتر أول (تبويب الراوتر)، بعدين ارجع هنا."; return false
+        case .unsupported(let m): advancedError = "راوترك ما يدعم هالخاصية (\(m))."; return false
+        }
+    }
+
+    func refreshSignal() async {
+        let r = await apiGet("/api/device/signal")
+        if handle(r, assign: { signal = $0 }) { advancedError = nil }
+    }
+
+    func loadAdvanced() async {
+        advancedError = nil
+        await refreshSignal()
+        guard advancedError == nil else { return }
+        _ = handle(await apiGet("/api/device/information")) { deviceInfo = $0 }
+        _ = handle(await apiGet("/api/net/net-mode")) { netMode = $0 }
+        if case .ok(let plmn) = await apiGet("/api/net/current-plmn") {
+            operatorName = plmn["FullName"] ?? plmn["ShortName"]
+        }
+    }
+
+    private func describe(_ result: String, success: String) -> String {
+        switch result {
+        case "OK": return success
+        case "ERR_LOGIN": return "⚠️ انتهت الجلسة، سجّل دخول من جديد في صفحة الراوتر."
+        case "ERR_NOAPI": return "⚠️ راوترك ما يدعم هالخاصية."
+        default: return "⚠️ الراوتر رفض التغيير (\(result))."
+        }
+    }
+
+    func setNetworkMode(_ mode: String) async {
+        advancedStatus = "جاري التغيير..."
+        let r = await updateFields("/api/net/net-mode", ["NetworkMode": mode])
+        advancedStatus = describe(r, success: "✅ تم تغيير وضع الشبكة. ممكن ينقطع النت ثواني.")
+        _ = handle(await apiGet("/api/net/net-mode")) { netMode = $0 }
+    }
+
+    func setLTEBands(_ bands: Set<Int>) async {
+        let mask: String
+        if bands.isEmpty || bands == Set(RouterBands.common) {
+            mask = RouterBands.allMask
+        } else {
+            let value = bands.reduce(UInt64(0)) { $0 | (UInt64(1) << UInt64($1 - 1)) }
+            mask = String(value, radix: 16, uppercase: true)
+        }
+        advancedStatus = "جاري تثبيت الباند..."
+        let r = await updateFields("/api/net/net-mode", ["LTEBand": mask])
+        advancedStatus = describe(r, success: "✅ تم. إذا انقطع النت ارجع اختر \"الكل\".")
+        _ = handle(await apiGet("/api/net/net-mode")) { netMode = $0 }
+    }
+
+    func rebootRouter() async {
+        let r = await postRaw("/api/device/control", body: "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Control>1</Control></request>")
+        advancedStatus = describe(r, success: "✅ الراوتر يعيد التشغيل الحين (حوالي دقيقتين).")
+    }
+
     // MARK: WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { isLoading = true }
@@ -83,24 +175,45 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate {
         }
     }
 
-    // MARK: سكربت هواوي HiLink
+    // MARK: سكربتات هواوي HiLink (تشتغل داخل جلسة الدخول)
 
-    static let huaweiSetDNS = """
+    static let apiGetJS = """
+    try {
+      const r = await fetch(PATH, { credentials: 'include', cache: 'no-store' });
+      return await r.text();
+    } catch (e) { return 'ERR_FETCH'; }
+    """
+
+    static let tokenJS = """
     const parse = (t) => new DOMParser().parseFromString(t, 'text/xml');
     const get = async (u) => (await fetch(u, { credentials: 'include', cache: 'no-store' })).text();
-
     let token = null;
-    const meta = document.querySelector('meta[name="csrf_token"]');
-    if (meta) token = meta.getAttribute('content');
+    try { token = parse(await get('/api/webserver/SesTokInfo')).querySelector('TokInfo')?.textContent || null; } catch (e) {}
     if (!token) {
-      try { token = parse(await get('/api/webserver/SesTokInfo')).querySelector('TokInfo')?.textContent || null; } catch (e) {}
+      const meta = document.querySelector('meta[name="csrf_token"]');
+      if (meta) token = meta.getAttribute('content');
     }
     if (!token) {
       try { const t = parse(await get('/api/webserver/token')).querySelector('token')?.textContent; if (t) token = t.slice(-32); } catch (e) {}
     }
+    const post = async (path, body) => {
+      const r = await fetch(path, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', '__RequestVerificationToken': token || '' },
+        body
+      });
+      const out = await r.text();
+      if (out.includes('<response>OK</response>')) return 'OK';
+      const code = parse(out).querySelector('error code')?.textContent;
+      if (code === '125002' || code === '125003' || code === '100003') return 'ERR_LOGIN';
+      return 'ERR_WRITE ' + (code || r.status);
+    };
 
+    """
+
+    static let updateJS = """
     let text;
-    try { text = await get('/api/dhcp/settings'); } catch (e) { return 'ERR_NOAPI'; }
+    try { text = await get(PATH); } catch (e) { return 'ERR_NOAPI'; }
     const doc = parse(text);
     const err = doc.querySelector('error code');
     if (err) {
@@ -108,36 +221,33 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate {
       return (c === '125002' || c === '100003' || c === '108003') ? 'ERR_LOGIN' : ('ERR_READ ' + c);
     }
     const resp = doc.querySelector('response');
-    if (!resp || !resp.querySelector('DhcpIPAddress')) return 'ERR_NOAPI';
-
-    const set = (name, value) => {
+    if (!resp || resp.children.length === 0) return 'ERR_NOAPI';
+    for (const [name, value] of Object.entries(FIELDS)) {
       let el = resp.querySelector(name);
       if (!el) { el = doc.createElement(name); resp.appendChild(el); }
       el.textContent = value;
-    };
-    set('DnsStatus', '0');
-    set('PrimaryDns', P);
-    set('SecondaryDns', S || '');
-
+    }
     const body = '<?xml version="1.0" encoding="UTF-8"?><request>' +
       Array.from(resp.children).map(c => `<${c.tagName}>${c.textContent}</${c.tagName}>`).join('') +
       '</request>';
-
-    const r = await fetch('/api/dhcp/settings', {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-        '__RequestVerificationToken': token || ''
-      },
-      body
-    });
-    const out = await r.text();
-    if (out.includes('<response>OK</response>')) return 'OK';
-    const code = parse(out).querySelector('error code')?.textContent;
-    if (code === '125002' || code === '125003' || code === '100003') return 'ERR_LOGIN';
-    return 'ERR_WRITE ' + (code || r.status);
+    return await post(PATH, body);
     """
+
+    static let postJS = """
+    return await post(PATH, BODY);
+    """
+}
+
+enum RouterBands {
+    /// باندات LTE المنتشرة في السعودية والخليج
+    static let common = [1, 3, 7, 8, 20, 28, 38, 40, 41, 42]
+    static let allMask = "7FFFFFFFFFFFFFFF"
+
+    static func parse(_ hex: String?) -> Set<Int> {
+        guard let hex, let value = UInt64(hex.replacingOccurrences(of: "0x", with: ""), radix: 16) else { return [] }
+        if hex.uppercased().hasPrefix("7FFFFFFF") { return Set(common) }
+        return Set((1...64).filter { value & (UInt64(1) << UInt64($0 - 1)) != 0 })
+    }
 }
 
 struct WebViewContainer: UIViewRepresentable {
