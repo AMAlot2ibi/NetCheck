@@ -89,59 +89,140 @@ func cacheBusted(_ url: URL) -> URL {
 
 /// سيرفرات الشركات السعودية على شبكة Speedtest (STC، موبايلي، زين...)
 enum OoklaDirectory {
-    struct Entry: Decodable {
+    struct Entry {
         let url: String
-        let name: String?
-        let sponsor: String?
-        let cc: String?
+        let host: String?
+        let name: String
+        let sponsor: String
+        let cc: String
     }
 
-    static func find(region: SpeedRegion) async -> SpeedServer? {
-        var entries: [Entry] = []
-        for term in region.searchTerms {
-            guard let url = URL(string: "https://www.speedtest.net/api/js/servers?engine=js&limit=10&search=\(term)") else { continue }
-            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
-            req.setValue("application/json", forHTTPHeaderField: "Accept")
-            if let result = try? await URLSession.shared.data(for: req),
-               let list = try? JSONDecoder().decode([Entry].self, from: result.0) {
-                entries += list.filter { ($0.cc ?? "SA").uppercased() == "SA" }
-            }
-        }
-        var seen = Set<String>()
-        let candidates = entries
-            .filter { seen.insert($0.url).inserted }
-            .prefix(8)
-            .compactMap(server(from:))
-        guard !candidates.isEmpty else { return nil }
+    enum Outcome {
+        case found(SpeedServer)
+        case noList
+        case noneResponded(Int)
+    }
 
-        // نختار الأسرع ردًا
-        let measured: [(SpeedServer, Double)] = await withTaskGroup(of: (SpeedServer, Double?).self) { group in
-            for c in candidates { group.addTask { (c, await latency(c.pingURL)) } }
+    static let browserUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+
+    private static func request(_ url: URL, timeout: TimeInterval) -> URLRequest {
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
+        req.setValue("https://www.speedtest.net/", forHTTPHeaderField: "Referer")
+        return req
+    }
+
+    // MARK: القائمة
+
+    static func find(region: SpeedRegion) async -> Outcome {
+        var entries = await fromJSON(region)
+        if entries.isEmpty { entries = await fromXML(region) }
+        var seen = Set<String>()
+        let unique = entries.filter { seen.insert($0.host ?? $0.url).inserted }
+        guard !unique.isEmpty else { return .noList }
+
+        let candidates = Array(unique.prefix(8))
+        let working: [(SpeedServer, Double)] = await withTaskGroup(of: (SpeedServer, Double)?.self) { group in
+            for c in candidates { group.addTask { await probe(c) } }
             var out: [(SpeedServer, Double)] = []
-            for await item in group {
-                if let l = item.1 { out.append((item.0, l)) }
-            }
+            for await item in group { if let item { out.append(item) } }
             return out
         }
-        return measured.min { $0.1 < $1.1 }?.0
+        if let best = working.min(by: { $0.1 < $1.1 }) { return .found(best.0) }
+        return .noneResponded(candidates.count)
     }
 
-    static func server(from e: Entry) -> SpeedServer? {
-        guard let upload = URL(string: e.url) else { return nil }
-        let base = upload.deletingLastPathComponent()
-        let label = [e.sponsor, e.name].compactMap { $0 }.joined(separator: " · ")
-        return SpeedServer(label: label.isEmpty ? (upload.host ?? "Speedtest") : label,
-                           pingURL: base.appendingPathComponent("latency.txt"),
-                           downloadURL: base.appendingPathComponent("random4000x4000.jpg"),
-                           uploadURL: upload)
+    private static func fromJSON(_ region: SpeedRegion) async -> [Entry] {
+        var out: [Entry] = []
+        for term in region.searchTerms {
+            guard let url = URL(string: "https://www.speedtest.net/api/js/servers?engine=js&limit=20&search=\(term)") else { continue }
+            guard let r = try? await URLSession.shared.data(for: request(url, timeout: 8)),
+                  let arr = try? JSONSerialization.jsonObject(with: r.0) as? [[String: Any]] else { continue }
+            for d in arr {
+                guard let u = d["url"] as? String else { continue }
+                let cc = (d["cc"] as? String ?? "SA").uppercased()
+                guard cc == "SA" else { continue }
+                out.append(Entry(url: u, host: d["host"] as? String,
+                                 name: d["name"] as? String ?? term,
+                                 sponsor: d["sponsor"] as? String ?? "", cc: cc))
+            }
+        }
+        return out
     }
 
-    static func latency(_ url: URL) async -> Double? {
-        let req = URLRequest(url: cacheBusted(url), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
-        let t0 = CFAbsoluteTimeGetCurrent()
-        guard let r = try? await URLSession.shared.data(for: req),
-              (r.1 as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return (CFAbsoluteTimeGetCurrent() - t0) * 1000
+    /// القائمة القديمة (XML): ترجع أقرب السيرفرات لك، نفلترها بالمدينة
+    private static func fromXML(_ region: SpeedRegion) async -> [Entry] {
+        let terms = region.searchTerms.map { $0.lowercased() }
+        for link in ["https://www.speedtest.net/speedtest-servers-static.php",
+                     "https://c.speedtest.net/speedtest-servers-static.php"] {
+            guard let url = URL(string: link),
+                  let r = try? await URLSession.shared.data(for: request(url, timeout: 10)) else { continue }
+            let parser = ServerXMLParser()
+            let xml = XMLParser(data: r.0)
+            xml.delegate = parser
+            xml.parse()
+            let matches = parser.entries.filter { e in
+                e.cc == "SA" && terms.contains { e.name.lowercased().contains($0) }
+            }
+            if !matches.isEmpty { return matches }
+        }
+        return []
+    }
+
+    final class ServerXMLParser: NSObject, XMLParserDelegate {
+        var entries: [Entry] = []
+        func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
+                    qualifiedName qName: String?, attributes a: [String: String] = [:]) {
+            guard elementName == "server", let u = a["url"] else { return }
+            entries.append(Entry(url: u, host: a["host"], name: a["name"] ?? "",
+                                 sponsor: a["sponsor"] ?? "", cc: (a["cc"] ?? "").uppercased()))
+        }
+    }
+
+    // MARK: فحص السيرفر: نجرب أكثر من طريقة لين وحدة تشتغل
+
+    private struct Style {
+        let ping: String
+        let probe: String
+        let download: String
+        let upload: String
+    }
+
+    private static let styles = [
+        Style(ping: "/hello", probe: "/download?size=200000",
+              download: "/download?size=25000000", upload: "/upload"),
+        Style(ping: "/speedtest/latency.txt", probe: "/speedtest/random500x500.jpg",
+              download: "/speedtest/random4000x4000.jpg", upload: "/speedtest/upload.php"),
+    ]
+
+    private static func bases(for e: Entry) -> [String] {
+        var hostPort = e.host
+        if hostPort == nil, let u = URL(string: e.url), let h = u.host {
+            hostPort = u.port.map { "\(h):\($0)" } ?? h
+        }
+        guard let hp = hostPort else { return [] }
+        return ["https://\(hp)", "http://\(hp)"]
+    }
+
+    static func probe(_ e: Entry) async -> (SpeedServer, Double)? {
+        let label = [e.sponsor, e.name].filter { !$0.isEmpty }.joined(separator: " · ")
+        for base in bases(for: e) {
+            for st in styles {
+                guard let probeURL = URL(string: base + st.probe),
+                      let pingURL = URL(string: base + st.ping),
+                      let downURL = URL(string: base + st.download),
+                      let upURL = URL(string: base + st.upload) else { continue }
+                guard let r = try? await URLSession.shared.data(for: request(cacheBusted(probeURL), timeout: 3)),
+                      (r.1 as? HTTPURLResponse)?.statusCode == 200, r.0.count > 1000 else { continue }
+                let t0 = CFAbsoluteTimeGetCurrent()
+                guard let p = try? await URLSession.shared.data(for: request(cacheBusted(pingURL), timeout: 3)),
+                      (p.1 as? HTTPURLResponse)?.statusCode == 200 else { continue }
+                let ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000
+                return (SpeedServer(label: label.isEmpty ? base : label,
+                                    pingURL: pingURL, downloadURL: downURL, uploadURL: upURL), ms)
+            }
+        }
+        return nil
     }
 }
 
@@ -185,10 +266,13 @@ final class SpeedTester: ObservableObject {
             if region != .auto {
                 phase = .finding
                 serverLabel = "يدور سيرفر في \(region.title)..."
-                if let s = await OoklaDirectory.find(region: region) {
+                switch await OoklaDirectory.find(region: region) {
+                case .found(let s):
                     server = s
-                } else {
-                    notice = "ما قدرت أوصل لسيرفرات \(region.title)، قست على Cloudflare بدالها."
+                case .noList:
+                    notice = "ما قدرت أجيب قائمة سيرفرات \(region.title) من Speedtest، قست على Cloudflare بدالها."
+                case .noneResponded(let n):
+                    notice = "لقيت \(n) سيرفر في \(region.title) بس ما ردّت، قست على Cloudflare بدالها."
                 }
             }
             serverLabel = server.label
@@ -209,6 +293,7 @@ final class SpeedTester: ObservableObject {
 
     private func measurePing(_ server: SpeedServer) async throws {
         let config = URLSessionConfiguration.ephemeral
+        config.httpAdditionalHeaders = ["User-Agent": OoklaDirectory.browserUA]
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
@@ -232,6 +317,7 @@ final class SpeedTester: ObservableObject {
     private func measureTransfer(upload: Bool, server: SpeedServer) async throws -> Double {
         let counter = TransferCounter()
         let config = URLSessionConfiguration.ephemeral
+        config.httpAdditionalHeaders = ["User-Agent": OoklaDirectory.browserUA]
         config.httpMaximumConnectionsPerHost = streams
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         let session = URLSession(configuration: config, delegate: counter, delegateQueue: OperationQueue())
