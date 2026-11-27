@@ -146,6 +146,9 @@ struct PingMapView: UIViewRepresentable {
 
 struct PingMapScreen: View {
     @StateObject private var model = PingMapModel()
+    @StateObject private var r1 = R1Controller()
+    @EnvironmentObject var router: RouterController
+    @AppStorage("mapMode") private var mode = 0
     @Environment(\.horizontalSizeClass) private var hSize
     @AppStorage("homeLat") private var homeLat = 24.7136
     @AppStorage("homeLon") private var homeLon = 46.6753
@@ -164,7 +167,35 @@ struct PingMapScreen: View {
 
     var body: some View {
         ScreenScroll {
-            ScreenHeader(title: "خريطة البنق", subtitle: "مراكز البيانات القريبة منك")
+            ScreenHeader(title: "الخريطة", subtitle: mode == 0 ? "مراكز البيانات القريبة منك" : "التحكم في NetDuma R1")
+
+            HStack(spacing: 8) {
+                ForEach(0..<2, id: \.self) { i in
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { mode = i }
+                    } label: {
+                        Label(i == 0 ? "مراكز البيانات" : "NetDuma R1", systemImage: i == 0 ? "globe" : "scope")
+                            .font(.system(size: 14, weight: mode == i ? .bold : .regular))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .glass(cornerRadius: 14, highlighted: mode == i)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if mode == 1 {
+                R1Panel(r1: r1)
+                    .onAppear { r1.router = router }
+                    .onDisappear { r1.stopAll() }
+            } else {
+                dataCentersContent
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var dataCentersContent: some View {
 
             PingMapView(home: home, radiusKm: radiusKm, pings: model.pings) { c in
                 homeLat = c.latitude
@@ -221,6 +252,5 @@ struct PingMapScreen: View {
 
             Text("هذي قياسات لمراكز بيانات قريبة من سيرفرات الألعاب، تعطيك فكرة وين أقل بنق. اللعبة هي اللي تختار السيرفر؛ عشان تفرض الدائرة على اللعبة نفسها تحتاج راوتر فيه Geo-Filter مثل NetDuma.")
                 .font(.footnote).foregroundColor(Theme.secondaryText)
-        }
     }
 }

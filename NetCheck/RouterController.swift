@@ -83,7 +83,7 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         }
     }
 
-    private func runJS(_ body: String, args: [String: Any]) async -> String {
+    func runJS(_ body: String, args: [String: Any]) async -> String {
         await withCheckedContinuation { cont in
             webView.callAsyncJavaScript(body, arguments: args, in: nil, in: .page) { result in
                 switch result {
