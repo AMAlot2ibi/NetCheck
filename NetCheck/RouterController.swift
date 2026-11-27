@@ -194,6 +194,14 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
     func connect() async -> Bool {
         autoLoginAllowed = true
         open(ip: routerIP)
+        // راوتر بدون باسورد (مثل NetDuma R1): نفتح الصفحة ونعتبره متصل
+        if Keychain.get("routerPassword")?.isEmpty ?? true {
+            for _ in 0..<40 {
+                if pageIsRouter() && !webView.isLoading { break }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+            return pageIsRouter()
+        }
         return await ensureLoggedIn()
     }
 

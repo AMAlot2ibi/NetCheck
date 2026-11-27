@@ -52,7 +52,7 @@ struct RouterCredentialsCard: View {
                 }
                 FieldLabel("اسم المستخدم (غالبًا admin)")
                 GlassField(placeholder: "admin", text: $routerUser, keyboard: .asciiCapable)
-                FieldLabel("الباسورد")
+                FieldLabel(router.profile == .netdumaR1 ? "الباسورد (اتركه فاضي إذا الـ R1 ما يطلب)" : "الباسورد")
                 GlassSecureField(placeholder: router.hasSavedPassword ? "•••••• محفوظ" : "باسورد صفحة الراوتر", text: $password)
 
                 HStack(spacing: 8) {
@@ -100,7 +100,11 @@ struct RouterCredentialsCard: View {
         Task {
             let ok = await router.connect()
             working = false
-            message = ok ? "✅ تم الاتصال وتسجيل الدخول." : "⚠️ انفتحت الصفحة بس ما قدرت أسجل دخول تلقائي. تأكد من الباسورد، أو سجّل من الصفحة تحت."
+            if router.hasSavedPassword {
+                message = ok ? "✅ تم الاتصال وتسجيل الدخول." : "⚠️ انفتحت الصفحة بس ما قدرت أسجل دخول تلقائي. تأكد من الباسورد، أو سجّل من صفحة الراوتر."
+            } else {
+                message = ok ? "✅ تم الاتصال بـ \(router.profile.title) (بدون باسورد)." : "⚠️ ما قدرت أوصل لـ \(router.routerIP). تأكد إنك على واي فاي الجهاز."
+            }
             if ok { withAnimation { expanded = false } }
         }
     }

@@ -19,10 +19,20 @@ struct R1Server: Identifiable, Hashable {
     var lon: Double?
     var city: String
     var country: String
+    var countryCode: String = ""
     var packets: Int
 
+    /// اسم الدولة بالعربي مع العلم
+    var countryAR: String {
+        guard countryCode.count == 2 else { return country }
+        let name = Locale(identifier: "ar").localizedString(forRegionCode: countryCode.uppercased()) ?? country
+        let flag = countryCode.uppercased().unicodeScalars
+            .compactMap { UnicodeScalar(127397 + $0.value) }.map(String.init).joined()
+        return "\(flag) \(name)"
+    }
+
     var place: String {
-        [city, country].filter { !$0.isEmpty }.joined(separator: "، ")
+        [countryAR, city].filter { !$0.isEmpty }.joined(separator: " • ")
     }
 }
 
@@ -64,7 +74,7 @@ final class R1Controller: ObservableObject {
     @Published var pingError: String?
     private var lastPingMessage = Date()
 
-    private var geoCache: [String: (Double, Double, String, String)] = [:]
+    private var geoCache: [String: (Double, Double, String, String, String)] = [:]
     private var liveTask: Task<Void, Never>?
 
     var isR1: Bool { router?.profile == .netdumaR1 }
@@ -267,7 +277,8 @@ final class R1Controller: ObservableObject {
         var list: [R1Server] = []
         for (addr, packets) in found {
             let g = await geo(addr)
-            list.append(R1Server(ip: addr, lat: g?.0, lon: g?.1, city: g?.2 ?? "", country: g?.3 ?? "", packets: packets))
+            list.append(R1Server(ip: addr, lat: g?.0, lon: g?.1, city: g?.2 ?? "", country: g?.3 ?? "",
+                                 countryCode: g?.4 ?? "", packets: packets))
         }
         servers = list.sorted { $0.packets > $1.packets }
         if servers.isEmpty { status = "ما فيه سيرفرات لعبة الحين. ادخل اللوبي أو ابحث عن قيم وحدّث." }
@@ -290,13 +301,13 @@ final class R1Controller: ObservableObject {
         live = false
     }
 
-    private func geo(_ ip: String) async -> (Double, Double, String, String)? {
+    private func geo(_ ip: String) async -> (Double, Double, String, String, String)? {
         if let c = geoCache[ip] { return c }
         guard let url = URL(string: "https://ipwho.is/\(ip)"),
               let r = try? await URLSession.shared.data(from: url),
               let j = try? JSONSerialization.jsonObject(with: r.0) as? [String: Any],
               let lat = j["latitude"] as? Double, let lon = j["longitude"] as? Double else { return nil }
-        let v = (lat, lon, j["city"] as? String ?? "", j["country"] as? String ?? "")
+        let v = (lat, lon, j["city"] as? String ?? "", j["country"] as? String ?? "", j["country_code"] as? String ?? "")
         geoCache[ip] = v
         return v
     }
@@ -363,6 +374,10 @@ final class R1Controller: ObservableObject {
 
 // MARK: - الخريطة
 
+final class R1Line: MKPolyline {
+    var isBlocked = false
+}
+
 final class R1ServerAnnotation: MKPointAnnotation {
     var ip = ""
     var color: UIColor = .systemOrange
@@ -382,7 +397,18 @@ struct R1MapView: UIViewRepresentable {
         let map = MKMapView()
         map.delegate = context.coordinator
         map.overrideUserInterfaceStyle = .dark
-        map.pointOfInterestFilter = .excludingAll
+        // خريطة هادية: بدون تضاريس ولا محلات، تبين أسماء الدول بس
+        if #available(iOS 16.0, *) {
+            let cfg = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
+            cfg.pointOfInterestFilter = .excludingAll
+            cfg.showsTraffic = false
+            map.preferredConfiguration = cfg
+        } else {
+            map.mapType = .mutedStandard
+            map.pointOfInterestFilter = .excludingAll
+        }
+        map.showsBuildings = false
+        map.showsCompass = false
         map.addGestureRecognizer(UILongPressGestureRecognizer(target: context.coordinator,
                                                               action: #selector(Coordinator.longPress(_:))))
         map.setRegion(MKCoordinateRegion(center: home, latitudinalMeters: radiusKm * 2600,
@@ -403,13 +429,18 @@ struct R1MapView: UIViewRepresentable {
         map.addAnnotation(homePin)
 
         let homeLoc = CLLocation(latitude: home.latitude, longitude: home.longitude)
+        var coords: [CLLocationCoordinate2D] = [home]
         for s in servers {
             guard let lat = s.lat, let lon = s.lon else { continue }
             let a = R1ServerAnnotation()
             a.ip = s.ip
             a.coordinate = CLLocationCoordinate2D(latitude: lat, longitude: lon)
-            a.title = s.ip
-            a.subtitle = s.place
+            coords.append(a.coordinate)
+            a.title = s.city.isEmpty ? s.countryAR : "\(s.countryAR)\n\(s.city)"
+            a.subtitle = s.ip
+            let line = R1Line(coordinates: [home, a.coordinate], count: 2)
+            line.isBlocked = decisions[s.ip] == ServerDecision.block.rawValue
+            map.addOverlay(line)
             let inside = homeLoc.distance(from: CLLocation(latitude: lat, longitude: lon)) / 1000 <= radiusKm
             switch decisions[s.ip] {
             case ServerDecision.block.rawValue: a.color = .systemRed
@@ -418,9 +449,22 @@ struct R1MapView: UIViewRepresentable {
             }
             map.addAnnotation(a)
         }
+
+        // لما تتغير السيرفرات، نحرك الخريطة عشان تبينها كلها مع موقعك
+        let ids = servers.map(\.ip).sorted().joined(separator: ",")
+        if ids != context.coordinator.lastIDs, coords.count > 1 {
+            context.coordinator.lastIDs = ids
+            var rect = MKMapRect.null
+            for c in coords {
+                let p = MKMapPoint(c)
+                rect = rect.union(MKMapRect(x: p.x, y: p.y, width: 1, height: 1))
+            }
+            map.setVisibleMapRect(rect, edgePadding: UIEdgeInsets(top: 70, left: 50, bottom: 50, right: 50), animated: true)
+        }
     }
 
     final class Coordinator: NSObject, MKMapViewDelegate {
+        var lastIDs = ""
         var onSetHome: (CLLocationCoordinate2D) -> Void
         var onSelect: (String) -> Void
         init(onSetHome: @escaping (CLLocationCoordinate2D) -> Void, onSelect: @escaping (String) -> Void) {
@@ -434,6 +478,14 @@ struct R1MapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let line = overlay as? R1Line {
+                let r = MKPolylineRenderer(polyline: line)
+                r.strokeColor = line.isBlocked ? UIColor.systemRed.withAlphaComponent(0.6)
+                                               : UIColor(red: 0.37, green: 0.91, blue: 1.0, alpha: 0.55)
+                r.lineWidth = 1.5
+                r.lineDashPattern = [4, 4]
+                return r
+            }
             guard let c = overlay as? MKCircle else { return MKOverlayRenderer(overlay: overlay) }
             let r = MKCircleRenderer(circle: c)
             r.fillColor = UIColor(red: 0.37, green: 0.91, blue: 1.0, alpha: 0.13)
@@ -449,6 +501,9 @@ struct R1MapView: UIViewRepresentable {
                 v.markerTintColor = s.color
                 v.glyphImage = UIImage(systemName: "server.rack") ?? UIImage(systemName: "circle.fill")
                 v.canShowCallout = false
+                v.titleVisibility = .visible
+                v.subtitleVisibility = .hidden
+                v.transform = CGAffineTransform(scaleX: 1.25, y: 1.25)
             } else {
                 v.markerTintColor = UIColor(red: 0.54, green: 0.17, blue: 0.89, alpha: 1)
                 v.glyphImage = UIImage(systemName: "house.fill")
