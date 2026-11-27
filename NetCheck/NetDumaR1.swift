@@ -358,10 +358,35 @@ final class R1Controller: ObservableObject {
 
     // MARK: بنق مباشر (نفس طريقة صفحة الـ R1: منفذ 8082)
 
+    // نفتح الاتصال من داخل صفحة الـ R1 نفسها (نفس طريقة الصفحة)، والنتائج توصل للتطبيق
+    static let pingStartJS = """
+    try {
+      if (window.__ncPing) { try { window.__ncPing.send('end'); window.__ncPing.close(); } catch (e) {} }
+      const post = (m) => { try { window.webkit.messageHandlers.r1ping.postMessage(String(m)); } catch (e) {} };
+      const ws = new WebSocket(URL);
+      window.__ncPing = ws;
+      ws.onopen = () => { try { ws.send(MAC); ws.send(IP); } catch (e) { post('__error'); } };
+      ws.onmessage = (e) => { post(e.data); try { ws.send('again'); } catch (x) {} };
+      ws.onerror = () => post('__error');
+      ws.onclose = () => post('__closed');
+      return 'OK';
+    } catch (e) { return 'ERR ' + e; }
+    """
+
+    static let pingNudgeJS = """
+    try { if (window.__ncPing && window.__ncPing.readyState === 1) window.__ncPing.send('again'); } catch (e) {}
+    return 'OK';
+    """
+
+    static let pingStopJS = """
+    try { if (window.__ncPing) { try { window.__ncPing.send('end'); } catch (e) {} window.__ncPing.close(); window.__ncPing = null; } } catch (e) {}
+    return 'OK';
+    """
+
     func startPing(_ ip: String) async {
-        guard isR1 else { pingError = "اختر NetDuma R1 واضغط اتصال أول."; return }
+        guard let router = await ready() else { pingError = "اختر NetDuma R1 واضغط اتصال أول."; return }
         if devices.isEmpty { await refreshDevices() }
-        guard let mac = consoleMAC, let url = URL(string: "ws://\(host):8082") else {
+        guard let mac = consoleMAC else {
             pingError = "ما لقيت البلايستيشن في أجهزة الـ R1."
             return
         }
@@ -369,49 +394,44 @@ final class R1Controller: ObservableObject {
         pingLost = 0
         pingError = nil
         pingRunning = true
-        defer { pingRunning = false }
 
-        let ws = URLSession.shared.webSocketTask(with: url)
-        ws.resume()
-        do {
-            try await ws.send(.string(mac))
-            try await ws.send(.string(ip))
-        } catch {
-            pingError = "ما قدرت أتصل بالـ R1 للبنق: \(error.localizedDescription)"
-            ws.cancel(with: .goingAway, reason: nil)
+        router.onR1Ping = { [weak self] s in self?.handlePing(s) }
+        let r = await router.runJS(Self.pingStartJS, args: ["URL": "ws://\(host):8082", "MAC": mac, "IP": ip])
+        if r != "OK" {
+            pingError = "ما قدرت أبدأ البنق من الـ R1 (\(r.prefix(60)))."
+            router.onR1Ping = nil
+            pingRunning = false
             return
         }
         lastPingMessage = Date()
 
-        let receiver = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let msg = try? await ws.receive() else { break }
-                if case .string(let s) = msg {
-                    await MainActor.run { self?.handlePing(s) }
-                }
-                try? await ws.send(.string("again"))
-            }
-        }
-
         // مراقب: إذا ما جا رد خلال 4 ثواني نحسبها ضايعة ونطلب مرة ثانية
         while !Task.isCancelled && pingSamples.count + pingLost < 600 {
             try? await Task.sleep(nanoseconds: 1_000_000_000)
+            if Task.isCancelled { break }
             if Date().timeIntervalSince(lastPingMessage) > 4 {
                 pingLost += 1
                 lastPingMessage = Date()
-                try? await ws.send(.string("again"))
+                _ = await router.runJS(Self.pingNudgeJS, args: [:])
             }
         }
-        receiver.cancel()
-        try? await ws.send(.string("end"))
-        ws.cancel(with: .goingAway, reason: nil)
+        router.onR1Ping = nil
+        _ = await router.runJS(Self.pingStopJS, args: [:])
+        pingRunning = false
     }
 
     private func handlePing(_ s: String) {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t == "__error" {
+            pingError = "الـ R1 رفض اتصال البنق. افتح صفحة الراوتر (Host Filtering) مرة وجرب."
+            return
+        }
+        if t == "__closed" { return }
         lastPingMessage = Date()
-        if let v = Double(s.trimmingCharacters(in: .whitespacesAndNewlines)) {
+        if let v = Double(t) {
             pingSamples.append(v)
             if pingSamples.count > 120 { pingSamples.removeFirst() }
+            pingError = nil
         }
     }
 }

@@ -27,6 +27,7 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         cfg.userContentController.addUserScript(hook)
         let proxy = WeakScriptHandler()
         cfg.userContentController.add(proxy, name: "netlog")
+        cfg.userContentController.add(proxy, name: "r1ping")
         webView = WKWebView(frame: .zero, configuration: cfg)
         webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
         super.init()
@@ -41,7 +42,14 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
     @Published var recording = false
     @Published var netLog: [String] = []
 
+    /// رسائل البنق المباشر من الـ R1 (منفذ 8082) تجي هنا
+    var onR1Ping: ((String) -> Void)?
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "r1ping" {
+            if let s = message.body as? String { onR1Ping?(s) }
+            return
+        }
         guard recording, let text = message.body as? String else { return }
         let time = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
         netLog.append("[\(time)] \(text)")
