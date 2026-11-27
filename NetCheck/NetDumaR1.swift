@@ -95,10 +95,17 @@ final class R1Controller: ObservableObject {
     }
 
     /// بنق سريع من الجوال (ICMP) لكل سيرفر: أفضل نتيجة من 3 محاولات
+    /// شغل يوقف (مثل البنق) نخليه على خيوط منفصلة عشان ما يعلّق باقي التطبيق
+    static func runBlocking<T>(_ work: @escaping () -> T) async -> T {
+        await withCheckedContinuation { c in
+            DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: work()) }
+        }
+    }
+
     private static func quickPing(_ ip: String) async -> Double? {
-        await Task.detached(priority: .userInitiated) { () -> Double? in
+        await runBlocking { () -> Double? in
             var best: Double?
-            for i in 0..<3 {
+            for i in 0..<2 {
                 let t0 = CFAbsoluteTimeGetCurrent()
                 if case .ok = ICMPPing.ping(host: ip, payload: 32, seq: UInt16(truncatingIfNeeded: 9000 + i)) {
                     let ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000
@@ -106,8 +113,12 @@ final class R1Controller: ObservableObject {
                 }
             }
             return best
-        }.value
+        }
     }
+
+    private var refreshing = false
+    /// أقصى عدد سيرفرات نعرضها ونقيسها (عشان ما يثقل التطبيق)
+    static let maxServers = 30
 
     // البنق المباشر عن طريق الـ R1
     @Published var pingSamples: [Double] = []
@@ -393,8 +404,10 @@ final class R1Controller: ObservableObject {
     }
 
     func refreshServers() async {
+        guard !refreshing else { return }
+        refreshing = true
         busy = true
-        defer { busy = false }
+        defer { busy = false; refreshing = false }
         if devices.isEmpty { await refreshDevices() }
         guard let ip = consoleIP, !ip.isEmpty else {
             if status == nil { status = "⚠️ ما لقيت البلايستيشن في أجهزة الـ R1. اختره من القائمة." }
@@ -412,7 +425,7 @@ final class R1Controller: ObservableObject {
             status = "⚠️ ما قدرت أقرأ اتصالات الـ R1. افتح صفحة الراوتر مرة وحدة (Host Filtering) وجرب."
             return
         }
-        var found = Self.gameServers(from: text, deviceIP: ip)
+        let current = Self.gameServers(from: text, deviceIP: ip)
         // قائمة الـ R1 للسيرفرات اللي شافها (فيها البنق والتصنيف، مثل المحظورة بالمسافة)
         var r1Info: [String: (String, Double?)] = [:]
         if let catText = await get("/cgi-bin/get_host_category.sh?t=\(Int(Date().timeIntervalSince1970))"),
@@ -422,23 +435,49 @@ final class R1Controller: ObservableObject {
                 let u = UInt32(truncatingIfNeeded: n)
                 let addr = "\(u >> 24).\((u >> 16) & 255).\((u >> 8) & 255).\(u & 255)"
                 r1Info[addr] = (h["category"] as? String ?? "", (h["rtt"] as? NSNumber)?.doubleValue)
-                if found[addr] == nil { found[addr] = 0 }
             }
         }
+        // الاتصالات الحالية أول، بعدها سيرفرات الـ R1 الأقل بنق، بحد أقصى 30
+        var addrs = current.keys.sorted { (current[$0] ?? 0) > (current[$1] ?? 0) }
+        let extra = r1Info.keys.filter { current[$0] == nil }
+            .sorted { (r1Info[$0]?.1 ?? .infinity) < (r1Info[$1]?.1 ?? .infinity) }
+        addrs += extra
+        addrs = Array(addrs.prefix(Self.maxServers))
+
         let homeLat = UserDefaults.standard.object(forKey: "homeLat") as? Double ?? 24.7136
         let homeLon = UserDefaults.standard.object(forKey: "homeLon") as? Double ?? 46.6753
         let homeLoc = CLLocation(latitude: homeLat, longitude: homeLon)
-        let pings: [String: Double] = await withTaskGroup(of: (String, Double?).self) { group in
-            for addr in found.keys { group.addTask { (addr, await Self.quickPing(addr)) } }
-            var out: [String: Double] = [:]
-            for await (addr, ms) in group { if let ms { out[addr] = ms } }
-            return out
+
+        // بنق من الجوال بس للسيرفرات اللي ما عندها بنق من الـ R1، وعلى دفعات صغيرة
+        var pings: [String: Double] = [:]
+        let needPing = addrs.filter { r1Info[$0]?.1 == nil }
+        var start = 0
+        while start < needPing.count {
+            let batch = Array(needPing[start..<min(start + 6, needPing.count)])
+            start += 6
+            await withTaskGroup(of: (String, Double?).self) { group in
+                for a in batch { group.addTask { (a, await Self.quickPing(a)) } }
+                for await (a, ms) in group { if let ms { pings[a] = ms } }
+            }
         }
+
+        // المواقع على دفعات متوازية (ومحفوظة عشان ما نعيد السؤال)
+        var geos: [String: (Double, Double, String, String, String)] = [:]
+        start = 0
+        while start < addrs.count {
+            let batch = Array(addrs[start..<min(start + 8, addrs.count)])
+            start += 8
+            await withTaskGroup(of: (String, (Double, Double, String, String, String)?).self) { group in
+                for a in batch { group.addTask { (a, await self.geo(a)) } }
+                for await (a, g) in group { if let g { geos[a] = g } }
+            }
+        }
+
         var list: [R1Server] = []
-        for (addr, packets) in found {
-            let g = await geo(addr)
+        for addr in addrs {
+            let g = geos[addr]
             var s = R1Server(ip: addr, lat: g?.0, lon: g?.1, city: g?.2 ?? "", country: g?.3 ?? "",
-                             countryCode: g?.4 ?? "", packets: packets)
+                             countryCode: g?.4 ?? "", packets: current[addr] ?? 0)
             s.pingMs = pings[addr]
             s.r1Category = r1Info[addr]?.0
             s.r1Rtt = r1Info[addr]?.1
@@ -598,13 +637,13 @@ final class R1Controller: ObservableObject {
     }
 
     private static func icmpOnce(_ ip: String) async -> Double? {
-        await Task.detached(priority: .userInitiated) { () -> Double? in
+        await runBlocking { () -> Double? in
             let t0 = CFAbsoluteTimeGetCurrent()
             if case .ok = ICMPPing.ping(host: ip, payload: 32, seq: UInt16.random(in: 1...60000)) {
                 return (CFAbsoluteTimeGetCurrent() - t0) * 1000
             }
             return nil
-        }.value
+        }
     }
 
     private func handlePing(_ s: String) {
@@ -671,6 +710,11 @@ struct R1MapView: UIViewRepresentable {
     func updateUIView(_ map: MKMapView, context: Context) {
         context.coordinator.onSetHome = onSetHome
         context.coordinator.onSelect = onSelect
+        // نعيد الرسم بس إذا تغيّر شي (عشان ما تعلق الخريطة)
+        let signature = "\(home.latitude),\(home.longitude),\(radiusKm)|" +
+            servers.map { "\($0.ip):\(decisions[$0.ip] ?? "")" }.joined(separator: ",")
+        guard signature != context.coordinator.lastSignature else { return }
+        context.coordinator.lastSignature = signature
         map.removeOverlays(map.overlays)
         map.removeAnnotations(map.annotations)
         map.addOverlay(MKCircle(center: home, radius: radiusKm * 1000))
@@ -690,9 +734,11 @@ struct R1MapView: UIViewRepresentable {
             coords.append(a.coordinate)
             a.title = s.city.isEmpty ? s.countryAR : "\(s.countryAR)\n\(s.city)"
             a.subtitle = s.ip
-            let line = R1Line(coordinates: [home, a.coordinate], count: 2)
-            line.isBlocked = decisions[s.ip] == ServerDecision.block.rawValue
-            map.addOverlay(line)
+            if coords.count <= 13 {
+                let line = R1Line(coordinates: [home, a.coordinate], count: 2)
+                line.isBlocked = decisions[s.ip] == ServerDecision.block.rawValue
+                map.addOverlay(line)
+            }
             let inside = homeLoc.distance(from: CLLocation(latitude: lat, longitude: lon)) / 1000 <= radiusKm
             switch decisions[s.ip] {
             case ServerDecision.block.rawValue: a.color = .systemRed
@@ -717,6 +763,7 @@ struct R1MapView: UIViewRepresentable {
 
     final class Coordinator: NSObject, MKMapViewDelegate {
         var lastIDs = ""
+        var lastSignature = ""
         var onSetHome: (CLLocationCoordinate2D) -> Void
         var onSelect: (String) -> Void
         init(onSetHome: @escaping (CLLocationCoordinate2D) -> Void, onSelect: @escaping (String) -> Void) {
