@@ -791,6 +791,48 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         return (band.isEmpty && freq.isEmpty && pci.isEmpty) ? nil : (band, freq, pci)
     }
 
+    // MARK: البرج المتصل (الإشارة + تجميع الترددات)
+
+    @Published var caCells: [[String: String]] = []
+    @Published var networkTypeEx: String?
+
+    static let secCellJS = """
+    try {
+      const out = [];
+      for (const path of ['/api/device/seccellinfo', '/api/net/ca-info']) {
+        try {
+          const r = await fetch(path, { credentials: 'include', cache: 'no-store' });
+          const doc = new DOMParser().parseFromString(await r.text(), 'text/xml');
+          if (doc.querySelector('error')) continue;
+          const resp = doc.querySelector('response');
+          if (!resp) continue;
+          // كل عنصر فيه أبناء = خلية
+          Array.from(resp.querySelectorAll('*')).forEach(el => {
+            const kids = Array.from(el.children);
+            if (kids.length >= 2 && kids.every(k => k.children.length === 0)) {
+              const o = {}; kids.forEach(k => o[k.tagName] = (k.textContent || '').trim());
+              if (Object.values(o).some(v => v !== '')) out.push(o);
+            }
+          });
+          if (out.length) break;
+        } catch (e) {}
+      }
+      return JSON.stringify(out);
+    } catch (e) { return '[]'; }
+    """
+
+    func refreshCellInfo() async {
+        await refreshSignal()
+        let json = await runJS(Self.secCellJS, args: [:])
+        if let data = json.data(using: .utf8),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: String]] {
+            caCells = arr
+        }
+        if case .ok(let st) = await rawGet("/api/monitoring/status") {
+            networkTypeEx = st["CurrentNetworkTypeEx"] ?? st["CurrentNetworkType"]
+        }
+    }
+
     // MARK: 5G
 
     /// اسم حقل باندات 5G في الراوتر (يختلف حسب الموديل)

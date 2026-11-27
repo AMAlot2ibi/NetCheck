@@ -909,3 +909,142 @@ struct LockFreqCard: View {
         }
     }
 }
+
+// MARK: - البرج المتصل
+
+struct ConnectedCellView: View {
+    @EnvironmentObject var router: RouterController
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var showConfirm = false
+    @State private var lockNR = false
+
+    private var s: [String: String] { router.signal }
+
+    private func num(_ v: String?) -> String? {
+        guard let v, !v.isEmpty else { return nil }
+        if let r = v.range(of: "DL:") { return String(v[r.upperBound...].prefix { $0.isNumber }) }
+        return v
+    }
+    private func first(_ keys: [String]) -> String? {
+        for k in keys { if let v = s[k], !v.isEmpty { return v } }
+        return nil
+    }
+    private var nrKeys: [String] { s.keys.filter { $0.lowercased().hasPrefix("nr") } }
+    private var hasNR: Bool { !nrKeys.isEmpty }
+    private var lteBand: String? { first(["band"]) }
+    private var nrBand: String? { first(["nrband", "nr_band"]) ?? router.lockNR.flatMap { $0.bands.count == 1 ? String($0.bands[0]) : nil } }
+
+    private var summary: String {
+        var parts: [String] = []
+        if let b = lteBand { parts.append("B\(b)") }
+        for c in router.caCells {
+            if let b = c["band"] ?? c["Band"] ?? c["scell_band"], !b.isEmpty {
+                parts.append(b.lowercased().hasPrefix("n") || b.lowercased().hasPrefix("b") ? b.uppercased() : "B\(b)")
+            }
+        }
+        if hasNR { parts.append(nrBand.map { "n\($0)" } ?? "5G") }
+        return parts.isEmpty ? "—" : parts.joined(separator: " + ")
+    }
+
+    var body: some View {
+        ZStack {
+            GlassBackground()
+            ScreenScroll {
+                ScreenHeader(title: "البرج المتصل", subtitle: router.operatorName ?? "تحديث مباشر كل ثانيتين") {
+                    Button("تم") { presentationMode.wrappedValue.dismiss() }
+                        .buttonStyle(SecondaryGlassButtonStyle())
+                }
+
+                GlassCard(highlighted: true) {
+                    Text("الباندات الملتقطة").font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+                    Text(summary)
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                        .environment(\.layoutDirection, .leftToRight)
+                    if !router.caCells.isEmpty {
+                        Text("تجميع ترددات (CA): \(router.caCells.count + 1) باند").font(.footnote).foregroundColor(Theme.green)
+                    }
+                }
+
+                if let e = router.advancedError {
+                    Text(e).font(.footnote).foregroundColor(Theme.orange)
+                }
+
+                GlassCard(title: "4G (LTE)", icon: "antenna.radiowaves.left.and.right") {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        SignalTile(title: "RSRP", raw: s["rsrp"], q: quality(signalValue(s["rsrp"]), excellent: -80, good: -90, fair: -100))
+                        SignalTile(title: "SINR", raw: s["sinr"], q: quality(signalValue(s["sinr"]), excellent: 20, good: 13, fair: 0))
+                        SignalTile(title: "RSRQ", raw: s["rsrq"], q: quality(signalValue(s["rsrq"]), excellent: -10, good: -15, fair: -20))
+                    }
+                    InfoRow(label: "النطاق", value: lteBand.map { "B\($0)" } ?? "—")
+                    InfoRow(label: "التردد (EARFCN)", value: num(first(["earfcn", "ltedlfreq", "dlfrequency"])) ?? "—")
+                    InfoRow(label: "رقم الخلية (PCI)", value: s["pci"] ?? "—")
+                    InfoRow(label: "رقم البرج (Cell ID)", value: s["cell_id"] ?? "—")
+                    InfoRow(label: "عرض النطاق", value: first(["dlbandwidth"]) ?? "—")
+                    Button("اقفل 4G على هالخلية") { lockNR = false; showConfirm = true }
+                        .buttonStyle(SecondaryGlassButtonStyle())
+                        .disabled(lteBand == nil || s["pci"] == nil)
+                }
+
+                if hasNR {
+                    GlassCard(title: "5G (NR)", icon: "5.circle.fill") {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                            SignalTile(title: "RSRP", raw: s["nrrsrp"], q: quality(signalValue(s["nrrsrp"]), excellent: -80, good: -90, fair: -100))
+                            SignalTile(title: "SINR", raw: s["nrsinr"], q: quality(signalValue(s["nrsinr"]), excellent: 20, good: 13, fair: 0))
+                            SignalTile(title: "RSRQ", raw: s["nrrsrq"], q: quality(signalValue(s["nrrsrq"]), excellent: -10, good: -15, fair: -20))
+                        }
+                        InfoRow(label: "النطاق", value: nrBand.map { "n\($0)" } ?? "—")
+                        InfoRow(label: "التردد (ARFCN)", value: num(first(["nrearfcn", "nrdlfreq", "nr_arfcn"])) ?? "—")
+                        InfoRow(label: "رقم الخلية (PCI)", value: first(["nrpci", "nr_pci"]) ?? "—")
+                        InfoRow(label: "عرض النطاق", value: first(["nrdlbandwidth"]) ?? "—")
+                        Button("اقفل 5G على هالخلية") { lockNR = true; showConfirm = true }
+                            .buttonStyle(SecondaryGlassButtonStyle())
+                            .disabled(first(["nrpci", "nr_pci"]) == nil)
+                    }
+                }
+
+                if !router.caCells.isEmpty {
+                    GlassCard(title: "الباندات الإضافية (CA)", icon: "square.stack.3d.up.fill") {
+                        ForEach(Array(router.caCells.enumerated()), id: \.offset) { _, c in
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(c.keys.sorted(), id: \.self) { k in
+                                    InfoRow(label: k, value: c[k] ?? "")
+                                }
+                            }
+                            .padding(10)
+                            .glass(cornerRadius: 14)
+                        }
+                    }
+                }
+
+                if let st = router.lockStatus { Text(st).font(.footnote).foregroundColor(.white) }
+                RawInfoCard()
+            }
+        }
+        .preferredColorScheme(.dark)
+        .environment(\.layoutDirection, .rightToLeft)
+        .task {
+            if router.lockLTE == nil { await router.loadLockFreq() }
+            while !Task.isCancelled {
+                await router.refreshCellInfo()
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
+        .confirmationDialog("تقفل الراوتر على هالخلية؟", isPresented: $showConfirm, titleVisibility: .visible) {
+            Button("اقفل") { Task { await lockCurrent() } }
+            Button("إلغاء", role: .cancel) {}
+        } message: {
+            Text("لو ضعفت إشارة هالبرج بينقطع النت. تقدر تفك القفل من \"وضع الشبكة والنطاقات\".")
+        }
+    }
+
+    private func lockCurrent() async {
+        guard let c = await router.currentCell(nr: lockNR), let b = Int(c.band.isEmpty ? (lockNR ? (nrBand ?? "") : (lteBand ?? "")) : c.band) else {
+            router.lockStatus = "⚠️ ناقص بيانات البرج (النطاق أو التردد أو PCI)."
+            return
+        }
+        let side = RouterController.LockSide(mode: "2", bands: [b], freq: c.freq, pci: c.pci)
+        if lockNR { await router.applyLock(lte: router.lockLTE, nr: side) }
+        else { await router.applyLock(lte: side, nr: router.lockNR) }
+    }
+}
