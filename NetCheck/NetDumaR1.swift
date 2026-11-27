@@ -253,6 +253,65 @@ final class R1Controller: ObservableObject {
         }
     }
 
+    // MARK: الاختصار: مسافة + بنق أقصى بضغطة وحدة
+
+    @Published var presetKm: Int? = UserDefaults.standard.object(forKey: "r1PresetKm") as? Int {
+        didSet { UserDefaults.standard.set(presetKm, forKey: "r1PresetKm") }
+    }
+    let presetMaxPing = 30.0
+    private var autoDecided: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "r1AutoDecided") ?? []) {
+        didSet { UserDefaults.standard.set(Array(autoDecided), forKey: "r1AutoDecided") }
+    }
+
+    func applyPreset(km: Int) async {
+        guard isR1 else { status = "⚠️ اختر NetDuma R1 واضغط اتصال أول."; return }
+        busy = true
+        let d = UserDefaults.standard
+        let lat = d.object(forKey: "homeLat") as? Double ?? 24.7136
+        let lon = d.object(forKey: "homeLon") as? Double ?? 46.6753
+        status = "جاري تطبيق \(km) كم • بنق ≤ \(Int(presetMaxPing))..."
+        await setHome(lat: lat, lon: lon)
+        await setRadius(km)
+        await setFilter(true)
+        await setStrict(true)
+        await setPingAssist(0)
+        d.set(Double(km), forKey: "r1RadiusKm")
+        d.set(true, forKey: "r1Filter")
+        d.set(true, forKey: "r1Strict")
+        d.set(0.0, forKey: "r1PingAssist")
+        presetKm = km
+        busy = false
+        await refreshServers()
+        await fixAllLocations()
+        let result = await enforcePreset()
+        await flushBans()
+        status = "✅ \(km) كم • بنق ≤ \(Int(presetMaxPing)): سمحت لـ \(result.0) وحظرت \(result.1). شغّل التحديث المباشر وأنت تبحث عن قيم."
+    }
+
+    func stopPreset() {
+        presetKm = nil
+        status = "الاختصار موقف (الإعدادات الحالية باقية في الـ R1)."
+    }
+
+    /// يطبّق قاعدة البنق على السيرفرات اللي ما قررت فيها بنفسك
+    @discardableResult
+    func enforcePreset() async -> (Int, Int) {
+        guard let km = presetKm else { return (0, 0) }
+        var allowed = 0, blocked = 0
+        for s in servers {
+            let manual = decision(s.ip) != nil && !autoDecided.contains(s.ip)
+            guard !manual, let p = s.bestPing else { continue }
+            if p <= presetMaxPing, (s.distanceKm ?? .infinity) <= Double(km) {
+                if decision(s.ip) != .allow { await allow(s); autoDecided.insert(s.ip) }
+                allowed += 1
+            } else if p > presetMaxPing {
+                if decision(s.ip) != .block { await block(s); autoDecided.insert(s.ip) }
+                blocked += 1
+            }
+        }
+        return (allowed, blocked)
+    }
+
     // MARK: تصحيح مواقع السيرفرات (الـ R1 يحط بعض سيرفرات الخليج في أمريكا)
 
     func r1Location(_ ip: String) async -> (Double, Double)? {
@@ -399,6 +458,7 @@ final class R1Controller: ObservableObject {
         liveTask = Task {
             while !Task.isCancelled {
                 await refreshServers()
+                if presetKm != nil { await enforcePreset() }
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
             }
         }
@@ -768,6 +828,7 @@ struct R1Panel: View {
                 .buttonStyle(PrimaryGlassButtonStyle())
             }
 
+            presetCard
             filterCard
             serversCard
             decisionsCard
@@ -775,6 +836,44 @@ struct R1Panel: View {
         }
         .sheet(item: $selected) { s in
             R1ServerDetail(server: s, r1: r1)
+        }
+    }
+
+    private var presetCard: some View {
+        GlassCard(title: "اختصار", icon: "bolt.circle.fill", highlighted: r1.presetKm != nil) {
+            HStack(spacing: 10) {
+                ForEach([1000, 1500], id: \.self) { km in
+                    Button {
+                        Task {
+                            await r1.applyPreset(km: km)
+                            radiusKm = Double(km)
+                            filterOn = true
+                            strictOn = true
+                            pingAssist = 0
+                        }
+                    } label: {
+                        VStack(spacing: 4) {
+                            Text("\(km) كم").font(.system(size: 22, weight: .bold, design: .rounded))
+                            Text("بنق ≤ 30ms").font(.system(size: 13, weight: .semibold))
+                        }
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity, minHeight: 76)
+                        .glass(cornerRadius: 18, highlighted: r1.presetKm == km)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(r1.busy)
+                }
+            }
+            if r1.busy { ProgressView().tint(.white).frame(maxWidth: .infinity) }
+            if let km = r1.presetKm {
+                HStack {
+                    Text("شغّال: \(km) كم • بنق ≤ 30ms").font(.system(size: 13, weight: .semibold)).foregroundColor(Theme.green)
+                    Spacer()
+                    Button("إيقاف") { r1.stopPreset() }.buttonStyle(SecondaryGlassButtonStyle())
+                }
+            }
+            Text("بضغطة: يضبط موقعك والدائرة والفلتر وStrict، ويصحّح مواقع السيرفرات، ويسمح للي داخل المسافة وبنقه 30 أو أقل، ويحظر اللي فوق 30. شغّل \"التحديث المباشر\" وأنت تبحث عن قيم عشان يطبّقها على السيرفرات الجديدة. قراراتك اليدوية ما يغيّرها.")
+                .font(.footnote).foregroundColor(Theme.secondaryText)
         }
     }
 
