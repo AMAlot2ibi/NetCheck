@@ -21,6 +21,8 @@ struct R1Server: Identifiable, Hashable {
     var country: String
     var countryCode: String = ""
     var packets: Int
+    var pingMs: Double? = nil
+    var distanceKm: Double? = nil
 
     /// اسم الدولة بالعربي مع العلم
     var countryAR: String {
@@ -66,6 +68,34 @@ final class R1Controller: ObservableObject {
         didSet { UserDefaults.standard.set(decisionPlaces, forKey: "r1DecisionPlaces") }
     }
     @Published var live = false
+    /// 0 = الأقل بنق، 1 = الأقرب مسافة
+    @Published var sortMode = UserDefaults.standard.integer(forKey: "r1Sort") {
+        didSet { UserDefaults.standard.set(sortMode, forKey: "r1Sort"); servers = sorted(servers) }
+    }
+
+    func sorted(_ list: [R1Server]) -> [R1Server] {
+        list.sorted { a, b in
+            let pa = a.pingMs ?? .infinity, pb = b.pingMs ?? .infinity
+            let da = a.distanceKm ?? .infinity, db = b.distanceKm ?? .infinity
+            if sortMode == 1 { return da != db ? da < db : pa < pb }
+            return pa != pb ? pa < pb : da < db
+        }
+    }
+
+    /// بنق سريع من الجوال (ICMP) لكل سيرفر: أفضل نتيجة من 3 محاولات
+    private static func quickPing(_ ip: String) async -> Double? {
+        await Task.detached(priority: .userInitiated) { () -> Double? in
+            var best: Double?
+            for i in 0..<3 {
+                let t0 = CFAbsoluteTimeGetCurrent()
+                if case .ok = ICMPPing.ping(host: ip, payload: 32, seq: UInt16(truncatingIfNeeded: 9000 + i)) {
+                    let ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000
+                    best = min(best ?? ms, ms)
+                }
+            }
+            return best
+        }.value
+    }
 
     // البنق المباشر عن طريق الـ R1
     @Published var pingSamples: [Double] = []
@@ -274,13 +304,27 @@ final class R1Controller: ObservableObject {
             return
         }
         let found = Self.gameServers(from: text, deviceIP: ip)
+        let homeLat = UserDefaults.standard.object(forKey: "homeLat") as? Double ?? 24.7136
+        let homeLon = UserDefaults.standard.object(forKey: "homeLon") as? Double ?? 46.6753
+        let homeLoc = CLLocation(latitude: homeLat, longitude: homeLon)
+        let pings: [String: Double] = await withTaskGroup(of: (String, Double?).self) { group in
+            for addr in found.keys { group.addTask { (addr, await Self.quickPing(addr)) } }
+            var out: [String: Double] = [:]
+            for await (addr, ms) in group { if let ms { out[addr] = ms } }
+            return out
+        }
         var list: [R1Server] = []
         for (addr, packets) in found {
             let g = await geo(addr)
-            list.append(R1Server(ip: addr, lat: g?.0, lon: g?.1, city: g?.2 ?? "", country: g?.3 ?? "",
-                                 countryCode: g?.4 ?? "", packets: packets))
+            var s = R1Server(ip: addr, lat: g?.0, lon: g?.1, city: g?.2 ?? "", country: g?.3 ?? "",
+                             countryCode: g?.4 ?? "", packets: packets)
+            s.pingMs = pings[addr]
+            if let lat = s.lat, let lon = s.lon {
+                s.distanceKm = homeLoc.distance(from: CLLocation(latitude: lat, longitude: lon)) / 1000
+            }
+            list.append(s)
         }
-        servers = list.sorted { $0.packets > $1.packets }
+        servers = sorted(list)
         if servers.isEmpty { status = "ما فيه سيرفرات لعبة الحين. ادخل اللوبي أو ابحث عن قيم وحدّث." }
     }
 
@@ -669,13 +713,29 @@ struct R1Panel: View {
             }
             .tint(Theme.cyan)
 
+            HStack(spacing: 8) {
+                ForEach(0..<2, id: \.self) { i in
+                    Button { r1.sortMode = i } label: {
+                        Label(i == 0 ? "الأقل بنق" : "الأقرب مسافة", systemImage: i == 0 ? "bolt.fill" : "location.fill")
+                            .font(.system(size: 13, weight: r1.sortMode == i ? .bold : .regular))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .glass(cornerRadius: 12, highlighted: r1.sortMode == i)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
             if r1.servers.isEmpty {
                 Text("ادخل اللوبي أو ابحث عن قيم، بعدين اضغط تحديث. السيرفرات تطلع هنا وعلى الخريطة، واضغط على أي واحد عشان تفحصه أو تحظره.")
                     .font(.system(size: 13)).foregroundColor(Theme.secondaryText)
             }
-            ForEach(r1.servers) { s in
-                Button { selected = s } label: { serverRow(ip: s.ip, place: s.place, decision: r1.decision(s.ip)) }
-                    .buttonStyle(.plain)
+            ForEach(Array(r1.servers.enumerated()), id: \.element.id) { index, s in
+                Button { selected = s } label: {
+                    serverRow(ip: s.ip, place: s.place, decision: r1.decision(s.ip),
+                              rank: index + 1, ping: s.pingMs, km: s.distanceKm)
+                }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -721,17 +781,35 @@ struct R1Panel: View {
         }
     }
 
-    private func serverRow(ip: String, place: String, decision: ServerDecision?) -> some View {
+    private func serverRow(ip: String, place: String, decision: ServerDecision?,
+                           rank: Int? = nil, ping: Double? = nil, km: Double? = nil) -> some View {
         HStack(spacing: 10) {
-            Circle()
-                .fill(decision == .block ? Color.red : (decision == .allow ? Theme.green : Theme.cyan))
-                .frame(width: 10, height: 10)
+            if let rank {
+                Text("\(rank)")
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                    .frame(width: 28, height: 28)
+                    .background(Circle().fill(decision == .block ? Color.red.opacity(0.7) : (decision == .allow ? Theme.green.opacity(0.6) : Color.white.opacity(rank == 1 ? 0.3 : 0.12))))
+            } else {
+                Circle()
+                    .fill(decision == .block ? Color.red : (decision == .allow ? Theme.green : Theme.cyan))
+                    .frame(width: 10, height: 10)
+            }
             VStack(alignment: .leading, spacing: 1) {
                 Text(ip).font(.system(size: 14, weight: .semibold, design: .monospaced)).foregroundColor(.white)
                     .environment(\.layoutDirection, .leftToRight)
                 if !place.isEmpty { Text(place).font(.system(size: 12)).foregroundColor(Theme.secondaryText) }
             }
             Spacer()
+            if ping != nil || km != nil {
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(ping.map { String(format: "%.0f ms", $0) } ?? "— ms")
+                        .font(.system(size: 15, weight: .bold, design: .rounded)).monospacedDigit()
+                        .foregroundColor(ping.map { $0 < 50 ? Theme.green : ($0 < 100 ? Theme.orange : .red) } ?? Theme.secondaryText)
+                    Text(km.map { "\(Int($0)) كم" } ?? "—")
+                        .font(.system(size: 11)).foregroundColor(Theme.secondaryText)
+                }
+            }
             if let d = decision {
                 Text(d == .block ? "محظور" : "مسموح")
                     .font(.system(size: 12, weight: .bold))
