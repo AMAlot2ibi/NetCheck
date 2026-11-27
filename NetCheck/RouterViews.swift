@@ -39,7 +39,7 @@ struct RouterCredentialsCard: View {
                         Button {
                             password = ""
                             router.switchProfile(p)
-                            message = router.hasSavedPassword ? "رجّعت بيانات \(p.title) المحفوظة." : "اكتب باسورد \(p.title) واحفظ."
+                            message = router.hasSavedPassword ? "رجّعت بيانات \(p.title) المحفوظة. اضغط اتصال لما تبي." : "اكتب باسورد \(p.title) واضغط حفظ."
                         } label: {
                             Text(p.title)
                                 .font(.system(size: 14, weight: router.profile == p ? .bold : .regular))
@@ -56,12 +56,15 @@ struct RouterCredentialsCard: View {
                 GlassSecureField(placeholder: router.hasSavedPassword ? "•••••• محفوظ" : "باسورد صفحة الراوتر", text: $password)
 
                 HStack(spacing: 8) {
+                    Button("حفظ") { save() }
+                        .buttonStyle(SecondaryGlassButtonStyle())
+                        .disabled(working)
                     Button {
-                        save()
+                        connect()
                     } label: {
                         HStack(spacing: 6) {
                             if working { ProgressView().tint(Theme.base) }
-                            Text("احفظ وادخل")
+                            Text("اتصال")
                         }
                     }
                     .buttonStyle(PrimaryGlassButtonStyle())
@@ -86,13 +89,18 @@ struct RouterCredentialsCard: View {
         hideKeyboard()
         router.saveCredentials(ip: routerIP, user: routerUser, password: password)
         password = ""
+        message = "✅ انحفظت بيانات \(router.profile.title). اضغط اتصال لما تبي تدخل."
+    }
+
+    private func connect() {
+        hideKeyboard()
+        if !password.isEmpty { router.saveCredentials(ip: routerIP, user: routerUser, password: password); password = "" }
         working = true
-        message = "جاري تسجيل الدخول..."
+        message = "جاري الاتصال وتسجيل الدخول..."
         Task {
-            router.open(ip: router.routerIP)
-            let ok = await router.ensureLoggedIn()
+            let ok = await router.connect()
             working = false
-            message = ok ? "✅ تم تسجيل الدخول." : "⚠️ ما قدرت أسجل دخول تلقائي. تأكد من الباسورد، أو سجّل من الصفحة تحت."
+            message = ok ? "✅ تم الاتصال وتسجيل الدخول." : "⚠️ انفتحت الصفحة بس ما قدرت أسجل دخول تلقائي. تأكد من الباسورد، أو سجّل من الصفحة تحت."
             if ok { withAnimation { expanded = false } }
         }
     }
@@ -182,8 +190,7 @@ struct DMZCard: View {
             Text("DMZ يفتح كل البورتات للجهاز المختار، ويعطي البلايستيشن غالبًا NAT Type 2. لا تحطه على جوال أو كمبيوتر.")
                 .font(.footnote).foregroundColor(Theme.secondaryText)
         }
-        .task {
-            if router.devices.isEmpty && router.hasSavedPassword { await router.loadDevices() }
+        .onAppear {
             if selected.isEmpty {
                 let current = router.dmz["DmzIPAddress"] ?? ""
                 selected = current.isEmpty ? psIP : current
@@ -259,6 +266,9 @@ struct PortsCard: View {
                 .buttonStyle(SecondaryGlassButtonStyle())
                 Button("احذف بورتات التطبيق") { Task { await router.removeNetCheckPorts() } }
                     .buttonStyle(SecondaryGlassButtonStyle())
+                Button { Task { await router.loadPorts() } } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(SecondaryGlassButtonStyle())
+                    .accessibilityLabel("اقرأ البورتات من الراوتر")
             }
             Text("UPnP: \(router.upnp.isEmpty ? "—" : (upnpOn ? "مفعّل" : "مقفل"))")
                 .font(.system(size: 13)).foregroundColor(Theme.secondaryText)
@@ -282,7 +292,7 @@ struct PortsCard: View {
             Text("بورتات Call of Duty من صفحة Activision الرسمية، و MW4 بنفس بورتات أجزاء CoD الأخيرة. إذا ما تحسن نوع NAT جرّب DMZ.")
                 .font(.footnote).foregroundColor(Theme.secondaryText)
         }
-        .task { await router.loadPorts() }
+
     }
 }
 
@@ -448,9 +458,7 @@ struct CurrentDNSCard: View {
             .buttonStyle(SecondaryGlassButtonStyle())
             .disabled(loading)
         }
-        .task {
-            if router.currentDNS.isEmpty && router.hasSavedPassword { await router.loadCurrentDNS() }
-        }
+
     }
 }
 

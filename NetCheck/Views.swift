@@ -625,9 +625,68 @@ struct RouterView: View {
 
     private var ip: String { routerIP.isEmpty ? "192.168.8.1" : routerIP }
 
+    @Environment(\.horizontalSizeClass) private var hSize
+
+    private var webPanel: some View {
+        ZStack(alignment: .topLeading) {
+                WebViewContainer(webView: router.webView)
+                if !router.pageOpened {
+                    VStack(spacing: 10) {
+                        Image(systemName: "network").font(.system(size: 34)).foregroundColor(Theme.cyan)
+                        Text("صفحة الراوتر مقفلة").font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
+                        Text("اضغط \"اتصال\" في بيانات الراوتر عشان تفتحها.")
+                            .font(.footnote).foregroundColor(Theme.secondaryText)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.base.opacity(0.92))
+                }
+                if router.isLoading { ProgressView().tint(.gray).frame(maxWidth: .infinity, maxHeight: .infinity) }
+                HStack(spacing: 8) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.25)) { router.fullScreen.toggle() }
+                    } label: {
+                        Image(systemName: router.fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 40, height: 40)
+                            .background(Circle().fill(Color.black.opacity(0.55)))
+                    }
+                    .accessibilityLabel(router.fullScreen ? "تصغير" : "تكبير")
+                    if router.fullScreen {
+                        Button { router.webView.goBack() } label: {
+                            Image(systemName: "chevron.forward")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundColor(.white)
+                                .frame(width: 40, height: 40)
+                                .background(Circle().fill(Color.black.opacity(0.55)))
+                        }
+                        .accessibilityLabel("رجوع")
+                        Button { router.webView.reload() } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundColor(.white)
+                                .frame(width: 40, height: 40)
+                                .background(Circle().fill(Color.black.opacity(0.55)))
+                        }
+                        .accessibilityLabel("تحديث")
+                    }
+                }
+                .padding(10)
+            }
+        .clipShape(RoundedRectangle(cornerRadius: router.fullScreen ? 16 : 24, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.white.opacity(0.2), lineWidth: 1))
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-          if !router.fullScreen {
+        Group {
+            if router.fullScreen {
+                webPanel
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 8)
+            } else {
+                // كل التبويب ينسحب، وصفحة الراوتر لها طول ثابت (عشان ما تتزاحم وتعلق)
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 12) {
             ScreenHeader(title: "الراوتر", subtitle: "سجّل دخولك وثبّت الـ DNS") {
                 HStack(spacing: 8) {
                     Button { showAdvanced = true } label: {
@@ -725,54 +784,17 @@ struct RouterView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
-          }
 
-            ZStack(alignment: .topLeading) {
-                WebViewContainer(webView: router.webView)
-                if router.isLoading { ProgressView().tint(.gray).frame(maxWidth: .infinity, maxHeight: .infinity) }
-                HStack(spacing: 8) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.25)) { router.fullScreen.toggle() }
-                    } label: {
-                        Image(systemName: router.fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundColor(.white)
-                            .frame(width: 40, height: 40)
-                            .background(Circle().fill(Color.black.opacity(0.55)))
+                        webPanel
+                            .frame(height: hSize == .regular ? 640 : 480)
                     }
-                    .accessibilityLabel(router.fullScreen ? "تصغير" : "تكبير")
-                    if router.fullScreen {
-                        Button { router.webView.goBack() } label: {
-                            Image(systemName: "chevron.forward")
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundColor(.white)
-                                .frame(width: 40, height: 40)
-                                .background(Circle().fill(Color.black.opacity(0.55)))
-                        }
-                        .accessibilityLabel("رجوع")
-                        Button { router.webView.reload() } label: {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundColor(.white)
-                                .frame(width: 40, height: 40)
-                                .background(Circle().fill(Color.black.opacity(0.55)))
-                        }
-                        .accessibilityLabel("تحديث")
-                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: 1400)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(10)
             }
-            .frame(minHeight: 260, maxHeight: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: router.fullScreen ? 16 : 24, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.white.opacity(0.2), lineWidth: 1))
-        }
-        .padding(.horizontal, router.fullScreen ? 6 : 20)
-        .padding(.top, router.fullScreen ? 0 : 12)
-        .padding(.bottom, 8)
-        .frame(maxWidth: router.fullScreen ? .infinity : 1400)
-        .frame(maxWidth: .infinity)
-        .onAppear {
-            if router.webView.url == nil { router.open(ip: ip) }
         }
         .sheet(isPresented: $showAdvanced) {
             RouterAdvancedView()

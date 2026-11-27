@@ -11,6 +11,9 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
     @Published var isBusy = false
     @Published var isLoading = false
     @Published var fullScreen = false
+    /// صفحة الراوتر ما تنفتح إلا إذا طلبها المستخدم (اتصال، أو أمر يحتاج الراوتر)
+    @Published var pageOpened = false
+    private var autoLoginAllowed = false
 
     let webView: WKWebView
 
@@ -51,6 +54,7 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         guard let url = URL(string: urlString) else { return }
         status = nil
         autoLoginAttemptsThisLoad = 0
+        pageOpened = true
         webView.load(URLRequest(url: url))
     }
 
@@ -179,7 +183,18 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         Keychain.set(Keychain.get("routerPassword.\(p.rawValue)") ?? "", for: "routerPassword")
         hasSavedPassword = Keychain.get("routerPassword") != nil
         netMode = [:]; signal = [:]; devices = []; forwards = []; dmz = [:]; upnp = [:]; currentDNS = [:]
+        // ما نتصل: نقفل الصفحة القديمة بس، والاتصال لما تضغط "اتصال"
+        webView.stopLoading()
+        webView.loadHTMLString("", baseURL: nil)
+        pageOpened = false
+        autoLoginAllowed = false
+    }
+
+    /// زر "اتصال": يفتح صفحة الراوتر ويسجل دخول بالباسورد المحفوظ
+    func connect() async -> Bool {
+        autoLoginAllowed = true
         open(ip: routerIP)
+        return await ensureLoggedIn()
     }
 
     var routerIP: String {
@@ -229,6 +244,7 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
     }
 
     func ensureLoggedIn() async -> Bool {
+        autoLoginAllowed = true
         if await isLoggedIn() { return true }
         guard let pw = Keychain.get("routerPassword"), !pw.isEmpty else { return false }
         await ensurePageLoaded()
@@ -247,7 +263,7 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
     }
 
     private func autoFillAfterLoad() async {
-        guard autoLoginAttemptsThisLoad < 2, let pw = Keychain.get("routerPassword"), !pw.isEmpty else { return }
+        guard autoLoginAllowed, autoLoginAttemptsThisLoad < 2, let pw = Keychain.get("routerPassword"), !pw.isEmpty else { return }
         autoLoginAttemptsThisLoad += 1
         try? await Task.sleep(nanoseconds: 800_000_000)
         if await isLoggedIn() { return }
