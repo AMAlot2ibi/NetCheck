@@ -44,7 +44,7 @@ jobs:
           test -d build/Build/Products/Release-iphoneos/NetCheck.app
 
       - name: Show Info.plist
-        run: plutil -p build/Build/Products/Release-iphoneos/NetCheck.app/Info.plist | grep -A3 -E "UILaunchScreen|UIDeviceFamily|MinimumOS"
+        run: plutil -p build/Build/Products/Release-iphoneos/NetCheck.app/Info.plist | grep -A6 -E "UILaunchScreen|UIDeviceFamily|MinimumOS|InterfaceOrientations"
 
       - name: Package IPA
         run: |

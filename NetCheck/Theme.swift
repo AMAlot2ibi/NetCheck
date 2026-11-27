@@ -139,7 +139,7 @@ struct ScreenScroll<Content: View>: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 12)
                 .padding(.bottom, 24)
-                .frame(maxWidth: 920)
+                .frame(maxWidth: 1400)
                 .frame(maxWidth: .infinity)
         }
     }

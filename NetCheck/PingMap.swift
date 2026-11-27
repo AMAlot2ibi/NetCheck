@@ -146,6 +146,7 @@ struct PingMapView: UIViewRepresentable {
 
 struct PingMapScreen: View {
     @StateObject private var model = PingMapModel()
+    @Environment(\.horizontalSizeClass) private var hSize
     @AppStorage("homeLat") private var homeLat = 24.7136
     @AppStorage("homeLon") private var homeLon = 46.6753
     @AppStorage("mapRadiusKm") private var radiusKm = 1500.0
@@ -169,7 +170,7 @@ struct PingMapScreen: View {
                 homeLat = c.latitude
                 homeLon = c.longitude
             }
-            .frame(height: 380)
+            .frame(height: hSize == .regular ? 540 : 380)
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.white.opacity(0.2), lineWidth: 1))
 

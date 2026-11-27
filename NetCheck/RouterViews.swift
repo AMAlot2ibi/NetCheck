@@ -508,7 +508,7 @@ struct NetLogView: View {
             }
             .padding(.horizontal, 20)
             .padding(.top, 12)
-            .frame(maxWidth: 920)
+            .frame(maxWidth: 1400)
         }
         .preferredColorScheme(.dark)
         .environment(\.layoutDirection, .rightToLeft)

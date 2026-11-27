@@ -107,9 +107,10 @@ struct ConnectionPill: View {
 
 private func fmt(_ v: Double?, _ f: String = "%.1f") -> String? { v.map { String(format: f, $0) } }
 
-private func twoColumns(_ regular: Bool) -> [GridItem] {
+/// على الآيباد: عمودين أو ثلاثة حسب العرض (يتغير تلقائي مع الدوران)
+private func twoColumns(_ regular: Bool, minimum: CGFloat = 360) -> [GridItem] {
     regular
-        ? [GridItem(.flexible(), spacing: 16, alignment: .top), GridItem(.flexible(), spacing: 16, alignment: .top)]
+        ? [GridItem(.adaptive(minimum: minimum), spacing: 16, alignment: .top)]
         : [GridItem(.flexible(), alignment: .top)]
 }
 
@@ -528,7 +529,7 @@ struct DNSView: View {
             }
 
             if !bench.results.isEmpty {
-                LazyVGrid(columns: twoColumns(hSize == .regular), spacing: 10) {
+                LazyVGrid(columns: twoColumns(hSize == .regular, minimum: 300), spacing: 10) {
                     ForEach(Array(bench.results.enumerated()), id: \.element.id) { index, r in
                         DNSRow(rank: index + 1, result: r, maxMs: maxMs)
                             .contextMenu {
@@ -768,7 +769,7 @@ struct RouterView: View {
         .padding(.horizontal, router.fullScreen ? 6 : 20)
         .padding(.top, router.fullScreen ? 0 : 12)
         .padding(.bottom, 8)
-        .frame(maxWidth: router.fullScreen ? .infinity : 920)
+        .frame(maxWidth: router.fullScreen ? .infinity : 1400)
         .frame(maxWidth: .infinity)
         .onAppear {
             if router.webView.url == nil { router.open(ip: ip) }
