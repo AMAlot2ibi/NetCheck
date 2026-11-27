@@ -23,6 +23,18 @@ struct R1Server: Identifiable, Hashable {
     var packets: Int
     var pingMs: Double? = nil
     var distanceKm: Double? = nil
+    /// تصنيف الـ R1 للسيرفر (مثل bd = محظور بسبب المسافة) والبنق اللي قاسه الـ R1
+    var r1Category: String? = nil
+    var r1Rtt: Double? = nil
+
+    var bestPing: Double? { pingMs ?? r1Rtt }
+    var r1CategoryText: String? {
+        switch r1Category {
+        case nil, "": return nil
+        case "bd": return "الـ R1 حاظره بسبب المسافة"
+        default: return "تصنيف الـ R1: \(r1Category!)"
+        }
+    }
 
     /// اسم الدولة بالعربي مع العلم
     var countryAR: String {
@@ -75,7 +87,7 @@ final class R1Controller: ObservableObject {
 
     func sorted(_ list: [R1Server]) -> [R1Server] {
         list.sorted { a, b in
-            let pa = a.pingMs ?? .infinity, pb = b.pingMs ?? .infinity
+            let pa = a.bestPing ?? .infinity, pb = b.bestPing ?? .infinity
             let da = a.distanceKm ?? .infinity, db = b.distanceKm ?? .infinity
             if sortMode == 1 { return da != db ? da < db : pa < pb }
             return pa != pb ? pa < pb : da < db
@@ -102,6 +114,8 @@ final class R1Controller: ObservableObject {
     @Published var pingLost = 0
     @Published var pingRunning = false
     @Published var pingError: String?
+    @Published var pingSource: String?
+    private var r1Rejected = false
     private var lastPingMessage = Date()
 
     private var geoCache: [String: (Double, Double, String, String, String)] = [:]
@@ -239,6 +253,42 @@ final class R1Controller: ObservableObject {
         }
     }
 
+    // MARK: تصحيح مواقع السيرفرات (الـ R1 يحط بعض سيرفرات الخليج في أمريكا)
+
+    func r1Location(_ ip: String) async -> (Double, Double)? {
+        guard let t = await get("/cgi-bin/geoip.sh?ip=\(ip)"),
+              let j = (try? JSONSerialization.jsonObject(with: Data(t.utf8))) as? [String: Any],
+              let lat = (j["lat"] as? NSNumber)?.doubleValue, let lng = (j["lng"] as? NSNumber)?.doubleValue else { return nil }
+        return (lat, lng)
+    }
+
+    @discardableResult
+    func fixLocation(_ s: R1Server) async -> Bool {
+        guard let n = ipToUInt32(s.ip), let lat = s.lat, let lon = s.lon else { return false }
+        let deny = UserDefaults.standard.object(forKey: "r1Black") as? Int ?? 10
+        let allow = UserDefaults.standard.object(forKey: "r1White") as? Int ?? 80
+        let quality: Int
+        switch decision(s.ip) {
+        case .block: quality = 0
+        case .allow: quality = 100
+        case nil: quality = (deny + allow) / 2
+        }
+        return await post("/cgi-bin/update_host.sh",
+                          "ip=\(n)&handle=&quality=\(quality)&lat=\(Int(lat.rounded()))&lng=\(Int(lon.rounded()))")
+    }
+
+    func fixAllLocations() async {
+        busy = true
+        defer { busy = false }
+        var fixed: [String] = []
+        for s in servers {
+            guard let lat = s.lat, let lon = s.lon, let r1 = await r1Location(s.ip) else { continue }
+            let km = CLLocation(latitude: lat, longitude: lon).distance(from: CLLocation(latitude: r1.0, longitude: r1.1)) / 1000
+            if km > 500, await fixLocation(s) { fixed.append(s.ip) }
+        }
+        status = fixed.isEmpty ? "✅ مواقع السيرفرات عند الـ R1 مضبوطة." : "✅ صحّحت موقع \(fixed.count) سيرفر في الـ R1. اضغط \"مسح الحظر المؤقت\" عشان ينحسبون من جديد."
+    }
+
     // MARK: الأجهزة والسيرفرات
 
     func refreshDevices() async {
@@ -303,7 +353,19 @@ final class R1Controller: ObservableObject {
             status = "⚠️ ما قدرت أقرأ اتصالات الـ R1. افتح صفحة الراوتر مرة وحدة (Host Filtering) وجرب."
             return
         }
-        let found = Self.gameServers(from: text, deviceIP: ip)
+        var found = Self.gameServers(from: text, deviceIP: ip)
+        // قائمة الـ R1 للسيرفرات اللي شافها (فيها البنق والتصنيف، مثل المحظورة بالمسافة)
+        var r1Info: [String: (String, Double?)] = [:]
+        if let catText = await get("/cgi-bin/get_host_category.sh?t=\(Int(Date().timeIntervalSince1970))"),
+           let arr = (try? JSONSerialization.jsonObject(with: Data(catText.utf8))) as? [[String: Any]] {
+            for h in arr {
+                guard let n = (h["ip"] as? NSNumber)?.int64Value else { continue }
+                let u = UInt32(truncatingIfNeeded: n)
+                let addr = "\(u >> 24).\((u >> 16) & 255).\((u >> 8) & 255).\(u & 255)"
+                r1Info[addr] = (h["category"] as? String ?? "", (h["rtt"] as? NSNumber)?.doubleValue)
+                if found[addr] == nil { found[addr] = 0 }
+            }
+        }
         let homeLat = UserDefaults.standard.object(forKey: "homeLat") as? Double ?? 24.7136
         let homeLon = UserDefaults.standard.object(forKey: "homeLon") as? Double ?? 46.6753
         let homeLoc = CLLocation(latitude: homeLat, longitude: homeLon)
@@ -319,6 +381,8 @@ final class R1Controller: ObservableObject {
             var s = R1Server(ip: addr, lat: g?.0, lon: g?.1, city: g?.2 ?? "", country: g?.3 ?? "",
                              countryCode: g?.4 ?? "", packets: packets)
             s.pingMs = pings[addr]
+            s.r1Category = r1Info[addr]?.0
+            s.r1Rtt = r1Info[addr]?.1
             if let lat = s.lat, let lon = s.lon {
                 s.distanceKm = homeLoc.distance(from: CLLocation(latitude: lat, longitude: lon)) / 1000
             }
@@ -432,36 +496,62 @@ final class R1Controller: ObservableObject {
         }
         let proto = UserDefaults.standard.string(forKey: "r1WSProto") ?? ""
 
+        r1Rejected = false
+        pingSource = "الـ R1"
         router.onR1Ping = { [weak self] s in self?.handlePing(s) }
         let r = await router.runJS(Self.pingStartJS, args: ["URL": "ws://\(host):8082", "MAC": mac, "IP": ip, "PROTO": proto])
-        if r != "OK" {
-            pingError = "ما قدرت أبدأ البنق من الـ R1 (\(r.prefix(60)))."
-            router.onR1Ping = nil
-            pingRunning = false
-            return
-        }
+        var useFallback = r != "OK"
+        let started = Date()
         lastPingMessage = Date()
 
-        // مراقب: إذا ما جا رد خلال 4 ثواني نحسبها ضايعة ونطلب مرة ثانية
         while !Task.isCancelled && pingSamples.count + pingLost < 600 {
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
-            if Task.isCancelled { break }
-            if Date().timeIntervalSince(lastPingMessage) > 4 {
-                pingLost += 1
-                lastPingMessage = Date()
-                _ = await router.runJS(Self.pingNudgeJS, args: [:])
+            if !useFallback {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { break }
+                // ما اشتغل عن طريق الـ R1 خلال 6 ثواني؟ نقيس من الجوال مباشرة
+                if r1Rejected || (pingSamples.isEmpty && Date().timeIntervalSince(started) > 6) {
+                    useFallback = true
+                    router.onR1Ping = nil
+                    _ = await router.runJS(Self.pingStopJS, args: [:])
+                    pingLost = 0
+                    continue
+                }
+                if Date().timeIntervalSince(lastPingMessage) > 4 {
+                    pingLost += 1
+                    lastPingMessage = Date()
+                    _ = await router.runJS(Self.pingNudgeJS, args: [:])
+                }
+            } else {
+                pingSource = "جوالك (ICMP)"
+                pingError = nil
+                if let v = await Self.icmpOnce(ip) { pingSamples.append(v) } else { pingLost += 1 }
+                if pingSamples.count > 120 { pingSamples.removeFirst() }
+                if pingSamples.isEmpty && pingLost >= 5 {
+                    pingError = "السيرفر ما يرد على البنق المباشر (بعض سيرفرات الألعاب تحجبه)."
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
         router.onR1Ping = nil
-        _ = await router.runJS(Self.pingStopJS, args: [:])
+        if !useFallback { _ = await router.runJS(Self.pingStopJS, args: [:]) }
         pingRunning = false
+    }
+
+    private static func icmpOnce(_ ip: String) async -> Double? {
+        await Task.detached(priority: .userInitiated) { () -> Double? in
+            let t0 = CFAbsoluteTimeGetCurrent()
+            if case .ok = ICMPPing.ping(host: ip, payload: 32, seq: UInt16.random(in: 1...60000)) {
+                return (CFAbsoluteTimeGetCurrent() - t0) * 1000
+            }
+            return nil
+        }.value
     }
 
     private func handlePing(_ s: String) {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         if t == "__error" {
             UserDefaults.standard.removeObject(forKey: "r1WSProto")
-            pingError = "الـ R1 رفض اتصال البنق. اضغط \"ابدأ القياس\" مرة ثانية (بيجهّز الاتصال من صفحة Host Filtering)."
+            r1Rejected = true
             return
         }
         if t == "__closed" { return }
@@ -766,6 +856,14 @@ struct R1Panel: View {
                 }
                 .buttonStyle(SecondaryGlassButtonStyle())
             }
+            Button {
+                Task { await r1.fixAllLocations() }
+            } label: {
+                Label("صحّح مواقع السيرفرات في الـ R1", systemImage: "mappin.and.ellipse")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SecondaryGlassButtonStyle())
+            .disabled(r1.servers.isEmpty || r1.busy)
             Toggle(isOn: Binding(get: { r1.live }, set: { r1.setLive($0) })) {
                 Text("تحديث مباشر كل 4 ثواني").font(.system(size: 14)).foregroundColor(.white)
             }
@@ -790,8 +888,8 @@ struct R1Panel: View {
             }
             ForEach(Array(r1.servers.enumerated()), id: \.element.id) { index, s in
                 Button { selected = s } label: {
-                    serverRow(ip: s.ip, place: s.place, decision: r1.decision(s.ip),
-                              rank: index + 1, ping: s.pingMs, km: s.distanceKm)
+                    serverRow(ip: s.ip, place: s.r1Category == "bd" ? s.place + " • محظور بالمسافة" : s.place,
+                              decision: r1.decision(s.ip), rank: index + 1, ping: s.bestPing, km: s.distanceKm)
                 }
                 .buttonStyle(.plain)
             }
@@ -888,6 +986,13 @@ struct R1ServerDetail: View {
     @AppStorage("homeLat") private var homeLat = 24.7136
     @AppStorage("homeLon") private var homeLon = 46.6753
     @State private var pingTask: Task<Void, Never>?
+    @State private var r1Loc: (Double, Double)?
+
+    private var locationWarning: String? {
+        guard let loc = r1Loc, let lat = server.lat, let lon = server.lon else { return nil }
+        let km = CLLocation(latitude: lat, longitude: lon).distance(from: CLLocation(latitude: loc.0, longitude: loc.1)) / 1000
+        return km > 500 ? "الـ R1 حاط هالسيرفر في مكان غلط (يبعد \(Int(km)) كم عن مكانه الحقيقي)، فممكن يحظره وهو قريب منك." : nil
+    }
 
     private var samples: [Double] { r1.pingSamples }
     private var avg: Double? { samples.isEmpty ? nil : samples.reduce(0, +) / Double(samples.count) }
@@ -937,6 +1042,9 @@ struct R1ServerDetail: View {
                         MetricTile(title: "أقل / أعلى", value: samples.isEmpty ? nil : String(format: "%.0f/%.0f", samples.min()!, samples.max()!), unit: "ms", icon: "arrow.up.arrow.down", tint: Theme.purple)
                         MetricTile(title: "الضياع", value: String(format: "%.0f", loss), unit: "%", icon: "exclamationmark.triangle", tint: Theme.orange)
                     }
+                    if let src = r1.pingSource, r1.pingRunning || !samples.isEmpty {
+                        Text("مصدر القياس: \(src)").font(.footnote).foregroundColor(Theme.secondaryText)
+                    }
                     if let e = r1.pingError { Text(e).font(.footnote).foregroundColor(Theme.orange) }
                     Button(r1.pingRunning ? "إيقاف القياس" : "ابدأ القياس") {
                         if r1.pingRunning { pingTask?.cancel() } else { startPing() }
@@ -948,7 +1056,24 @@ struct R1ServerDetail: View {
                     InfoRow(label: "الموقع", value: server.place.isEmpty ? "—" : server.place, mono: false)
                     InfoRow(label: "المسافة عنك", value: distanceKm.map { "\($0) كم" } ?? "—", mono: false)
                     InfoRow(label: "الحالة", value: r1.decision(server.ip) == .block ? "محظور" : (r1.decision(server.ip) == .allow ? "مسموح" : "عادي"), mono: false)
+                    if let c = server.r1CategoryText {
+                        Text(c).font(.footnote).foregroundColor(Theme.orange)
+                    }
+                    InfoRow(label: "موقعه عند الـ R1", value: r1Loc.map { String(format: "%.0f، %.0f", $0.0, $0.1) } ?? "—", mono: false)
+                    if let w = locationWarning {
+                        Text(w).font(.footnote).foregroundColor(Theme.orange)
+                        Button("صحّح موقعه في الـ R1") {
+                            Task {
+                                if await r1.fixLocation(server) {
+                                    r1Loc = await r1.r1Location(server.ip)
+                                    r1.status = "✅ صحّحت موقع \(server.ip) في الـ R1."
+                                }
+                            }
+                        }
+                        .buttonStyle(SecondaryGlassButtonStyle())
+                    }
                 }
+                .task { r1Loc = await r1.r1Location(server.ip) }
 
                 HStack(spacing: 10) {
                     Button {

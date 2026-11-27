@@ -59,7 +59,7 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         guard recording, let text = message.body as? String else { return }
         let time = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
         netLog.append("[\(time)] \(text)")
-        if netLog.count > 400 { netLog.removeFirst(netLog.count - 400) }
+        if netLog.count > 1500 { netLog.removeFirst(netLog.count - 1500) }
     }
 
     func open(ip: String) {
