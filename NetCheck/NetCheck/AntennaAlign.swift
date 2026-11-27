@@ -1,0 +1,785 @@
+import SwiftUI
+import MapKit
+import CoreLocation
+import UIKit
+
+// MARK: - البوصلة والموقع
+
+final class CompassManager: NSObject, ObservableObject, CLLocationManagerDelegate {
+    @Published var heading: Double?
+    @Published var location: CLLocation?
+    @Published var denied = false
+    @Published var accuracy: Double?
+    private let lm = CLLocationManager()
+
+    override init() {
+        super.init()
+        lm.delegate = self
+        lm.headingFilter = 1
+        lm.desiredAccuracy = kCLLocationAccuracyBest
+    }
+
+    func start() {
+        if lm.authorizationStatus == .notDetermined { lm.requestWhenInUseAuthorization() }
+        lm.startUpdatingLocation()
+        if CLLocationManager.headingAvailable() { lm.startUpdatingHeading() }
+    }
+
+    func stop() {
+        lm.stopUpdatingHeading()
+        lm.stopUpdatingLocation()
+    }
+
+    func locationManagerDidChangeAuthorization(_ m: CLLocationManager) {
+        denied = [.denied, .restricted].contains(m.authorizationStatus)
+        if !denied { m.startUpdatingLocation() }
+    }
+
+    func locationManager(_ m: CLLocationManager, didUpdateHeading h: CLHeading) {
+        heading = h.trueHeading >= 0 ? h.trueHeading : h.magneticHeading
+        accuracy = h.headingAccuracy
+    }
+
+    func locationManager(_ m: CLLocationManager, didUpdateLocations l: [CLLocation]) {
+        if let x = l.last { location = x }
+    }
+
+    func locationManager(_ m: CLLocationManager, didFailWithError error: Error) {}
+}
+
+// MARK: - حسابات زوايا
+
+enum Geo {
+    static func norm360(_ a: Double) -> Double { let x = a.truncatingRemainder(dividingBy: 360); return x < 0 ? x + 360 : x }
+    /// الفرق من a إلى b (موجب = يمين)
+    static func diff(_ from: Double, _ to: Double) -> Double {
+        var d = norm360(to) - norm360(from)
+        if d > 180 { d -= 360 }
+        if d < -180 { d += 360 }
+        return d
+    }
+    static func bearing(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double {
+        let φ1 = a.latitude * .pi / 180, φ2 = b.latitude * .pi / 180
+        let Δλ = (b.longitude - a.longitude) * .pi / 180
+        let y = sin(Δλ) * cos(φ2)
+        let x = cos(φ1) * sin(φ2) - sin(φ1) * cos(φ2) * cos(Δλ)
+        return norm360(atan2(y, x) * 180 / .pi)
+    }
+    static func destination(_ a: CLLocationCoordinate2D, bearing: Double, meters: Double) -> CLLocationCoordinate2D {
+        let R = 6_371_000.0, δ = meters / R, θ = bearing * .pi / 180
+        let φ1 = a.latitude * .pi / 180, λ1 = a.longitude * .pi / 180
+        let φ2 = asin(sin(φ1) * cos(δ) + cos(φ1) * sin(δ) * cos(θ))
+        let λ2 = λ1 + atan2(sin(θ) * sin(δ) * cos(φ1), cos(δ) - sin(φ1) * sin(φ2))
+        return CLLocationCoordinate2D(latitude: φ2 * 180 / .pi, longitude: λ2 * 180 / .pi)
+    }
+    static func compassName(_ a: Double) -> String {
+        let names = ["شمال", "شمال شرق", "شرق", "جنوب شرق", "جنوب", "جنوب غرب", "غرب", "شمال غرب"]
+        return names[Int((norm360(a) + 22.5) / 45) % 8]
+    }
+}
+
+// MARK: - تقييم الإشارة (5G وزنه أكبر)
+
+enum SignalScore {
+    static func n(_ v: Double?, _ lo: Double, _ hi: Double) -> Double? {
+        guard let v else { return nil }
+        return min(1, max(0, (v - lo) / (hi - lo)))
+    }
+    static func part(rsrp: String?, sinr: String?) -> Double? {
+        let a = n(signalValue(rsrp), -120, -75), b = n(signalValue(sinr), -5, 25)
+        switch (a, b) {
+        case let (x?, y?): return x * 0.5 + y * 0.5
+        case let (x?, nil): return x
+        case let (nil, y?): return y
+        default: return nil
+        }
+    }
+    /// 0...1 — الـ 5G 70% والـ 4G 30%
+    static func score(_ s: [String: String]) -> Double? {
+        let lte = part(rsrp: s["rsrp"], sinr: s["sinr"])
+        let nr = part(rsrp: s["nrrsrp"], sinr: s["nrsinr"])
+        switch (nr, lte) {
+        case let (x?, y?): return x * 0.7 + y * 0.3
+        case let (x?, nil): return x
+        case let (nil, y?): return y
+        default: return nil
+        }
+    }
+    static func color(_ v: Double?) -> Color {
+        guard let v else { return Color.white.opacity(0.12) }
+        if v >= 0.7 { return Theme.green }
+        if v >= 0.5 { return Color(red: 0.75, green: 0.9, blue: 0.35) }
+        if v >= 0.35 { return Theme.orange }
+        return Color(red: 0.9, green: 0.3, blue: 0.3)
+    }
+    static func label(_ v: Double?) -> String {
+        guard let v else { return "—" }
+        if v >= 0.7 { return "ممتاز" }
+        if v >= 0.5 { return "جيد" }
+        if v >= 0.35 { return "متوسط" }
+        return "ضعيف"
+    }
+}
+
+// MARK: - الأبراج (OpenCelliD)
+
+struct CellTower: Identifiable, Equatable {
+    let id: String
+    let mnc: Int
+    let radio: String
+    let site: Int
+    var cellIDs: [Int]
+    var lat: Double
+    var lon: Double
+    var samples: Int
+    var coord: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: lat, longitude: lon) }
+
+    var operatorName: String {
+        switch mnc { case 1: return "STC"; case 3: return "موبايلي"; case 4: return "زين"; default: return "شبكة \(mnc)" }
+    }
+    var color: UIColor {
+        switch mnc {
+        case 1: return UIColor(red: 0.50, green: 0.47, blue: 0.87, alpha: 1)
+        case 3: return UIColor(red: 0.85, green: 0.35, blue: 0.19, alpha: 1)
+        case 4: return UIColor(red: 0.11, green: 0.62, blue: 0.46, alpha: 1)
+        default: return .gray
+        }
+    }
+    static func == (a: CellTower, b: CellTower) -> Bool { a.id == b.id }
+}
+
+enum OpenCellID {
+    enum Failure: Error { case message(String) }
+
+    private static func intValue(_ v: Any?) -> Int? {
+        if let i = v as? Int { return i }
+        if let d = v as? Double { return Int(d) }
+        if let s = v as? String { return Int(s) }
+        return nil
+    }
+    private static func dbl(_ v: Any?) -> Double? {
+        if let d = v as? Double { return d }
+        if let i = v as? Int { return Double(i) }
+        if let s = v as? String { return Double(s) }
+        return nil
+    }
+
+    static func page(key: String, box: (Double, Double, Double, Double), radio: String, offset: Int) async throws -> [[String: Any]] {
+        var c = URLComponents(string: "https://opencellid.org/cell/getInArea")!
+        c.queryItems = [
+            URLQueryItem(name: "key", value: key),
+            URLQueryItem(name: "BBOX", value: String(format: "%.5f,%.5f,%.5f,%.5f", box.0, box.1, box.2, box.3)),
+            URLQueryItem(name: "mcc", value: "420"),
+            URLQueryItem(name: "radio", value: radio),
+            URLQueryItem(name: "limit", value: "50"),
+            URLQueryItem(name: "offset", value: String(offset)),
+            URLQueryItem(name: "format", value: "json"),
+        ]
+        var req = URLRequest(url: c.url!)
+        req.timeoutInterval = 15
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let obj = try? JSONSerialization.jsonObject(with: data)
+        if let d = obj as? [String: Any], let cells = d["cells"] as? [[String: Any]] { return cells }
+        let text = String(data: data, encoding: .utf8) ?? ""
+        if code == 429 || text.contains("\"code\":7") { throw Failure.message("خلصت الطلبات اليومية للمفتاح (1000). جرب بكرة.") }
+        if code == 403 || text.lowercased().contains("invalid") || text.contains("\"code\":2") { throw Failure.message("المفتاح مرفوض. تأكد إنك نسخته صح.") }
+        if code == 503 { throw Failure.message("الموقع مزحوم الحين، جرب بعد شوي.") }
+        if text.contains("\"code\":1") || text.lowercased().contains("no cells") || text.contains("\"count\":0") { return [] }
+        if obj is [String: Any] { return [] }
+        throw Failure.message("رد غير مفهوم من OpenCelliD (\(code)).")
+    }
+
+    /// يجيب الأبراج حول نقطة (يقسم المنطقة مربعات صغيرة)
+    static func towers(key: String, center: CLLocationCoordinate2D, radiusKm: Double) async throws -> [CellTower] {
+        let dLat = radiusKm / 111.0
+        let dLon = radiusKm / (111.0 * max(0.2, cos(center.latitude * .pi / 180)))
+        let tile = 0.015
+        let nLat = max(1, Int(ceil(2 * dLat / tile))), nLon = max(1, Int(ceil(2 * dLon / tile)))
+        let stepLat = 2 * dLat / Double(nLat), stepLon = 2 * dLon / Double(nLon)
+        var raw: [[String: Any]] = []
+        for i in 0..<nLat {
+            for j in 0..<nLon {
+                let box = (center.latitude - dLat + Double(i) * stepLat, center.longitude - dLon + Double(j) * stepLon,
+                           center.latitude - dLat + Double(i + 1) * stepLat, center.longitude - dLon + Double(j + 1) * stepLon)
+                for radio in ["LTE", "NR"] {
+                    var offset = 0
+                    while offset < 150 {
+                        let got = try await page(key: key, box: box, radio: radio, offset: offset)
+                        raw += got
+                        if got.count < 50 { break }
+                        offset += 50
+                    }
+                }
+            }
+        }
+        // تجميع الخلايا في مواقع (eNB / gNB)
+        var groups: [String: CellTower] = [:]
+        var sums: [String: (Double, Double, Int)] = [:]
+        for c in raw {
+            guard let mnc = intValue(c["mnc"]), let cid = intValue(c["cellid"]),
+                  let lat = dbl(c["lat"]), let lon = dbl(c["lon"]) else { continue }
+            let radio = (c["radio"] as? String ?? "LTE").uppercased()
+            let site = radio == "NR" ? cid / 4096 : cid / 256
+            let id = "\(mnc)-\(radio)-\(site)"
+            let s = sums[id] ?? (0, 0, 0)
+            sums[id] = (s.0 + lat, s.1 + lon, s.2 + 1)
+            if var t = groups[id] {
+                t.cellIDs.append(cid)
+                t.samples += intValue(c["samples"]) ?? 0
+                groups[id] = t
+            } else {
+                groups[id] = CellTower(id: id, mnc: mnc, radio: radio, site: site, cellIDs: [cid], lat: lat, lon: lon,
+                                       samples: intValue(c["samples"]) ?? 0)
+            }
+        }
+        for (id, s) in sums where s.2 > 0 {
+            groups[id]?.lat = s.0 / Double(s.2)
+            groups[id]?.lon = s.1 / Double(s.2)
+        }
+        return Array(groups.values)
+    }
+}
+
+// MARK: - نموذج التوجيه
+
+@MainActor
+final class AlignModel: ObservableObject {
+    struct Bucket { var sum: Double; var count: Int; var avg: Double { sum / Double(count) } }
+
+    @Published var buckets: [Int: Bucket] = [:]       // كل 5 درجات
+    @Published var center: Double?
+    @Published var scanning = false
+    @Published var currentScore: Double?
+    @Published var towers: [CellTower] = []
+    @Published var loadingTowers = false
+    @Published var towerStatus: String?
+    @Published var aligned = false
+
+    static let step = 5.0
+
+    var best: (heading: Double, score: Double)? {
+        guard let b = buckets.filter({ $0.value.count > 0 }).max(by: { $0.value.avg < $1.value.avg }) else { return nil }
+        return (Double(b.key) * Self.step, b.value.avg)
+    }
+
+    func bucketScore(at heading: Double) -> Double? {
+        let k = Int((Geo.norm360(heading) / Self.step).rounded()) % Int(360 / Self.step)
+        return buckets[k]?.avg
+    }
+
+    func record(heading: Double, score: Double) {
+        let k = Int((Geo.norm360(heading) / Self.step).rounded()) % Int(360 / Self.step)
+        var b = buckets[k] ?? Bucket(sum: 0, count: 0)
+        // آخر القراءات أهم: نخلي المتوسط على آخر 4 تقريبًا
+        if b.count >= 4 { b.sum = b.avg * 3; b.count = 3 }
+        b.sum += score; b.count += 1
+        buckets[k] = b
+    }
+
+    func reset(center c: Double?) {
+        buckets = [:]
+        center = c
+        aligned = false
+    }
+
+    func loadTowers(key: String, at loc: CLLocationCoordinate2D, radiusKm: Double) async {
+        guard !key.isEmpty else { towerStatus = "حط مفتاح OpenCelliD عشان تطلع الأبراج."; return }
+        loadingTowers = true
+        towerStatus = "أجيب الأبراج حولك..."
+        do {
+            let t = try await OpenCellID.towers(key: key, center: loc, radiusKm: radiusKm)
+            towers = t
+            towerStatus = t.isEmpty ? "ما لقيت أبراج مسجلة في هالنطاق. جرب نطاق أكبر." : nil
+        } catch OpenCellID.Failure.message(let m) {
+            towerStatus = "⚠️ " + m
+        } catch {
+            towerStatus = "⚠️ ما قدرت أتصل بـ OpenCelliD: \(error.localizedDescription)"
+        }
+        loadingTowers = false
+    }
+}
+
+// MARK: - الرادار (90 درجة)
+
+struct AlignRadar: View {
+    let center: Double
+    let heading: Double?
+    let best: (heading: Double, score: Double)?
+    let scoreAt: (Double) -> Double?
+    let aligned: Bool
+
+    var body: some View {
+        Canvas { ctx, size in
+            let cx = size.width / 2, cy = size.height - 10
+            let R = min(size.width / 2 - 24, size.height - 30), r0 = R * 0.22
+            func pt(_ rel: Double, _ r: Double) -> CGPoint {
+                let a = rel * .pi / 180
+                return CGPoint(x: cx + r * sin(a), y: cy - r * cos(a))
+            }
+            func sector(_ a1: Double, _ a2: Double, _ ri: Double, _ ro: Double) -> Path {
+                var p = Path()
+                p.move(to: pt(a1, ri))
+                p.addLine(to: pt(a1, ro))
+                p.addArc(center: CGPoint(x: cx, y: cy), radius: ro, startAngle: .degrees(a1 - 90), endAngle: .degrees(a2 - 90), clockwise: false)
+                p.addLine(to: pt(a2, ri))
+                p.addArc(center: CGPoint(x: cx, y: cy), radius: ri, startAngle: .degrees(a2 - 90), endAngle: .degrees(a1 - 90), clockwise: true)
+                p.closeSubpath()
+                return p
+            }
+            // الشرائح
+            var rel = -45.0
+            while rel < 45 {
+                let h = center + rel + 2.5
+                ctx.fill(sector(rel, rel + 5, r0, R), with: .color(SignalScore.color(scoreAt(h))))
+                ctx.stroke(sector(rel, rel + 5, r0, R), with: .color(Color(red: 0.05, green: 0.08, blue: 0.13)), lineWidth: 1.5)
+                rel += 5
+            }
+            // حلقات
+            for f in [0.48, 0.74] {
+                var p = Path()
+                p.addArc(center: CGPoint(x: cx, y: cy), radius: R * f, startAngle: .degrees(-135), endAngle: .degrees(-45), clockwise: false)
+                ctx.stroke(p, with: .color(.black.opacity(0.35)), lineWidth: 1)
+            }
+            // تسميات
+            for a in [-45.0, 0, 45] {
+                let t = Text("\(Int(Geo.norm360(center + a).rounded()))°").font(.system(size: 11)).foregroundColor(.white.opacity(0.7))
+                ctx.draw(t, at: pt(a, R + 14))
+            }
+            // أفضل اتجاه
+            if let b = best {
+                let d = Geo.diff(center, b.heading)
+                if abs(d) <= 45 {
+                    let p = pt(d, R - 8)
+                    ctx.fill(Path(ellipseIn: CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14)), with: .color(Theme.mint))
+                    ctx.stroke(Path(ellipseIn: CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14)), with: .color(.black.opacity(0.6)), lineWidth: 2)
+                    ctx.draw(Text("الأقوى").font(.system(size: 11, weight: .semibold)).foregroundColor(.white), at: pt(d, R - 28))
+                }
+            }
+            // السهم
+            if let h = heading {
+                let d = max(-47, min(47, Geo.diff(center, h)))
+                let col: Color = aligned ? Theme.green : .white
+                var line = Path()
+                line.move(to: CGPoint(x: cx, y: cy))
+                line.addLine(to: pt(d, R - 14))
+                ctx.stroke(line, with: .color(col), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                var head = Path()
+                head.move(to: pt(d, R - 2))
+                head.addLine(to: pt(d - 4.5, R - 22))
+                head.addLine(to: pt(d + 4.5, R - 22))
+                head.closeSubpath()
+                ctx.fill(head, with: .color(col))
+            }
+            ctx.fill(Path(ellipseIn: CGRect(x: cx - 10, y: cy - 10, width: 20, height: 20)), with: .color(aligned ? Theme.green : Theme.cyan))
+        }
+        .environment(\.layoutDirection, .leftToRight)
+    }
+}
+
+// MARK: - خريطة الأبراج
+
+final class TowerAnnotation: MKPointAnnotation {
+    var towerID = ""
+    var tint: UIColor = .gray
+    var serving = false
+    var aimed = false
+}
+
+struct TowerMapView: UIViewRepresentable {
+    let user: CLLocationCoordinate2D?
+    let heading: Double?
+    let bestHeading: Double?
+    let towers: [CellTower]
+    let servingID: String?
+    let aimedID: String?
+    let radiusKm: Double
+
+    final class Coordinator: NSObject, MKMapViewDelegate {
+        var towerSig = ""
+        var coneHeading: Double = -999
+        var bestSig = ""
+        var centered = false
+        var cone: MKPolygon?
+        var bestLine: MKPolyline?
+
+        func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let p = overlay as? MKPolygon {
+                let r = MKPolygonRenderer(polygon: p)
+                r.fillColor = UIColor.white.withAlphaComponent(0.18)
+                r.strokeColor = UIColor.white.withAlphaComponent(0.7)
+                r.lineWidth = 1
+                return r
+            }
+            if let l = overlay as? MKPolyline {
+                let r = MKPolylineRenderer(polyline: l)
+                r.strokeColor = UIColor(red: 0.6, green: 0.9, blue: 0.4, alpha: 0.95)
+                r.lineWidth = 3
+                r.lineDashPattern = [6, 4]
+                return r
+            }
+            if let c = overlay as? MKCircle {
+                let r = MKCircleRenderer(circle: c)
+                r.strokeColor = UIColor.white.withAlphaComponent(0.15)
+                r.lineWidth = 1
+                return r
+            }
+            return MKOverlayRenderer(overlay: overlay)
+        }
+
+        func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            guard let t = annotation as? TowerAnnotation else { return nil }
+            let v = mapView.dequeueReusableAnnotationView(withIdentifier: "tower") as? MKMarkerAnnotationView
+                ?? MKMarkerAnnotationView(annotation: t, reuseIdentifier: "tower")
+            v.annotation = t
+            v.canShowCallout = true
+            v.markerTintColor = t.serving ? UIColor(red: 0.3, green: 0.85, blue: 0.4, alpha: 1) : t.tint
+            v.glyphImage = UIImage(systemName: t.serving ? "antenna.radiowaves.left.and.right" : "dot.radiowaves.up.forward")
+            v.displayPriority = (t.serving || t.aimed) ? .required : .defaultHigh
+            v.transform = (t.serving || t.aimed) ? CGAffineTransform(scaleX: 1.25, y: 1.25) : .identity
+            v.alpha = t.aimed || t.serving ? 1 : 0.85
+            return v
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> MKMapView {
+        let map = MKMapView()
+        map.delegate = context.coordinator
+        map.overrideUserInterfaceStyle = .dark
+        if #available(iOS 16.0, *) {
+            let cfg = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
+            cfg.pointOfInterestFilter = .excludingAll
+            map.preferredConfiguration = cfg
+        } else {
+            map.mapType = .mutedStandard
+            map.pointOfInterestFilter = .excludingAll
+        }
+        map.showsUserLocation = true
+        map.showsCompass = false
+        map.showsBuildings = false
+        return map
+    }
+
+    func updateUIView(_ map: MKMapView, context: Context) {
+        let co = context.coordinator
+        if let u = user, !co.centered {
+            co.centered = true
+            map.setRegion(MKCoordinateRegion(center: u, latitudinalMeters: radiusKm * 2200, longitudinalMeters: radiusKm * 2200), animated: false)
+        }
+        // الأبراج
+        let sig = towers.map(\.id).joined(separator: ",") + "|\(servingID ?? "")|\(aimedID ?? "")|\(radiusKm)"
+        if sig != co.towerSig {
+            co.towerSig = sig
+            map.removeAnnotations(map.annotations.filter { $0 is TowerAnnotation })
+            map.removeOverlays(map.overlays.filter { $0 is MKCircle })
+            if let u = user { map.addOverlay(MKCircle(center: u, radius: radiusKm * 1000)) }
+            for t in towers {
+                let a = TowerAnnotation()
+                a.coordinate = t.coord
+                a.towerID = t.id
+                a.tint = t.color
+                a.serving = t.id == servingID
+                a.aimed = t.id == aimedID
+                a.title = (a.serving ? "متصل • " : "") + "\(t.operatorName) \(t.radio == "NR" ? "5G" : "4G")"
+                if let u = user {
+                    let d = CLLocation(latitude: u.latitude, longitude: u.longitude).distance(from: CLLocation(latitude: t.lat, longitude: t.lon))
+                    a.subtitle = String(format: "%.2f كم • %.0f° • موقع %d", d / 1000, Geo.bearing(u, t.coord), t.site)
+                }
+                map.addAnnotation(a)
+            }
+        }
+        // مخروط الاتجاه
+        if let u = user, let h = heading, abs(Geo.diff(co.coneHeading, h)) >= 2 {
+            co.coneHeading = h
+            if let c = co.cone { map.removeOverlay(c) }
+            let len = radiusKm * 1000
+            var pts = [u]
+            for a in stride(from: -8.0, through: 8.0, by: 4) { pts.append(Geo.destination(u, bearing: h + a, meters: len)) }
+            let poly = MKPolygon(coordinates: pts, count: pts.count)
+            co.cone = poly
+            map.addOverlay(poly)
+        }
+        // خط أقوى اتجاه
+        let bs = bestHeading.map { "\(Int($0))" } ?? ""
+        if let u = user, bs != co.bestSig {
+            co.bestSig = bs
+            if let l = co.bestLine { map.removeOverlay(l) ; co.bestLine = nil }
+            if let b = bestHeading {
+                let pts = [u, Geo.destination(u, bearing: b, meters: radiusKm * 1000)]
+                let l = MKPolyline(coordinates: pts, count: 2)
+                co.bestLine = l
+                map.addOverlay(l)
+            }
+        }
+    }
+}
+
+// MARK: - الشاشة
+
+struct AntennaAlignView: View {
+    @EnvironmentObject var router: RouterController
+    @Environment(\.presentationMode) private var presentationMode
+    @StateObject private var compass = CompassManager()
+    @StateObject private var model = AlignModel()
+    @State private var keyInput = ""
+    @State private var apiKey = Keychain.get("opencellid") ?? ""
+    @State private var editingKey = false
+    @AppStorage("alignRadiusKm") private var radiusKm = 2.0
+    @AppStorage("alignSavedHeading") private var savedHeading = -1.0
+    @AppStorage("alignSavedScore") private var savedScore = 0.0
+
+    private var s: [String: String] { router.signal }
+    private var userCoord: CLLocationCoordinate2D? { compass.location?.coordinate }
+
+    private var servingTower: CellTower? {
+        let mnc = router.plmnNumeric.flatMap { $0.count >= 5 ? Int($0.dropFirst(3)) : nil }
+        guard let raw = s["cell_id"], !raw.isEmpty else { return nil }
+        let eci = Int(raw) ?? Int(raw, radix: 16)
+        guard let eci else { return nil }
+        let candidates = model.towers.filter { mnc == nil || $0.mnc == mnc }
+        if let t = candidates.first(where: { $0.cellIDs.contains(eci) }) { return t }
+        return candidates.first(where: { $0.radio == "LTE" && $0.site == eci / 256 })
+    }
+
+    private var aimedTower: CellTower? {
+        guard let u = userCoord, let h = compass.heading else { return nil }
+        let withDiff = model.towers.map { ($0, abs(Geo.diff(h, Geo.bearing(u, $0.coord)))) }.filter { $0.1 <= 7 }
+        return withDiff.min(by: { $0.1 < $1.1 })?.0
+    }
+
+    private func distanceKm(_ t: CellTower) -> Double? {
+        guard let u = userCoord else { return nil }
+        return CLLocation(latitude: u.latitude, longitude: u.longitude).distance(from: CLLocation(latitude: t.lat, longitude: t.lon)) / 1000
+    }
+
+    private var hint: String {
+        guard compass.heading != nil else { return "البوصلة مو متاحة. حرّك الجوال على شكل 8 عشان تتعاير." }
+        guard model.scanning else { return model.best == nil ? "اضغط \"ابدأ المسح\" ولف الأنتينا ببطء يمين ويسار." : "المسح موقف. تقدر ترجع للاتجاه الأخضر." }
+        guard let b = model.best, let h = compass.heading, b.score > 0 else { return "لف ببطء… أقرأ الإشارة." }
+        if model.aligned { return "ممتاز: ثبّت هنا" }
+        let d = Geo.diff(h, b.heading)
+        if abs(d) <= 5 { return "قريب… ثبّت شوي" }
+        return d > 0 ? "لف يمين \(Int(abs(d)))°" : "لف يسار \(Int(abs(d)))°"
+    }
+
+    var body: some View {
+        ZStack {
+            GlassBackground()
+            ScreenScroll {
+                ScreenHeader(title: "توجيه الأنتينا", subtitle: router.operatorName ?? "5G أولًا، بعدها 4G") {
+                    Button("تم") { presentationMode.wrappedValue.dismiss() }
+                        .buttonStyle(SecondaryGlassButtonStyle())
+                }
+
+                if compass.denied {
+                    Text("⚠️ اسمح للتطبيق بالموقع من الإعدادات عشان تطلع الخريطة والبوصلة.")
+                        .font(.footnote).foregroundColor(Theme.orange)
+                }
+                if let e = router.advancedError { Text(e).font(.footnote).foregroundColor(Theme.orange) }
+
+                // القراءات
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    SignalTile(title: "5G RSRP", raw: s["nrrsrp"], q: quality(signalValue(s["nrrsrp"]), excellent: -80, good: -90, fair: -100))
+                    SignalTile(title: "5G SINR", raw: s["nrsinr"], q: quality(signalValue(s["nrsinr"]), excellent: 20, good: 13, fair: 0))
+                    SignalTile(title: "4G RSRP", raw: s["rsrp"], q: quality(signalValue(s["rsrp"]), excellent: -80, good: -90, fair: -100))
+                    SignalTile(title: "4G SINR", raw: s["sinr"], q: quality(signalValue(s["sinr"]), excellent: 20, good: 13, fair: 0))
+                }
+
+                // الرادار
+                GlassCard(highlighted: model.aligned) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("التقييم الحالي").font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                            Text(model.currentScore.map { "\(Int($0 * 100))% • \(SignalScore.label($0))" } ?? "—")
+                                .font(.system(size: 18, weight: .bold, design: .rounded))
+                                .foregroundColor(SignalScore.color(model.currentScore))
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text("الاتجاه").font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                            Text(compass.heading.map { "\(Int($0))° \(Geo.compassName($0))" } ?? "—")
+                                .font(.system(size: 18, weight: .bold, design: .rounded)).foregroundColor(.white)
+                        }
+                    }
+                    AlignRadar(center: model.center ?? compass.heading ?? 0,
+                               heading: compass.heading,
+                               best: model.best,
+                               scoreAt: { model.bucketScore(at: $0) },
+                               aligned: model.aligned)
+                        .frame(height: 210)
+                    Text(hint)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(model.aligned ? Theme.green : .white)
+                        .frame(maxWidth: .infinity)
+                    if let b = model.best {
+                        Text("أقوى اتجاه \(Int(b.heading))° \(Geo.compassName(b.heading)) • \(Int(b.score * 100))%")
+                            .font(.footnote).foregroundColor(Theme.secondaryText).frame(maxWidth: .infinity)
+                    }
+                    if savedHeading >= 0 {
+                        Text("المحفوظ: \(Int(savedHeading))° \(Geo.compassName(savedHeading)) • \(Int(savedScore * 100))%")
+                            .font(.footnote).foregroundColor(Theme.mint).frame(maxWidth: .infinity)
+                    }
+                    HStack(spacing: 8) {
+                        Button(model.scanning ? "وقّف المسح" : "ابدأ المسح") {
+                            if model.scanning { model.scanning = false }
+                            else {
+                                if model.best == nil || model.center == nil { model.reset(center: compass.heading) }
+                                model.scanning = true
+                            }
+                        }
+                        .buttonStyle(PrimaryGlassButtonStyle())
+                        Button("مسح جديد") { model.reset(center: compass.heading); model.scanning = true }
+                            .buttonStyle(SecondaryGlassButtonStyle())
+                    }
+                    HStack(spacing: 8) {
+                        Button("وسّط على اتجاهي") { model.center = compass.heading }
+                            .buttonStyle(SecondaryGlassButtonStyle())
+                        Button("احفظ الأقوى") {
+                            if let b = model.best { savedHeading = b.heading; savedScore = b.score }
+                        }
+                        .buttonStyle(SecondaryGlassButtonStyle())
+                        .disabled(model.best == nil)
+                    }
+                    if let acc = compass.accuracy, acc > 15 {
+                        Text("⚠️ البوصلة غير دقيقة (±\(Int(acc))°). بعّد الجوال عن الحديد وحرّكه على شكل 8.")
+                            .font(.footnote).foregroundColor(Theme.orange)
+                    }
+                }
+
+                // الخريطة
+                GlassCard(title: "الأبراج حولك", icon: "map") {
+                    Picker("", selection: $radiusKm) {
+                        Text("1 كم").tag(1.0)
+                        Text("2 كم").tag(2.0)
+                        Text("3 كم").tag(3.0)
+                    }
+                    .pickerStyle(.segmented)
+
+                    TowerMapView(user: userCoord, heading: compass.heading, bestHeading: model.best?.heading,
+                                 towers: model.towers, servingID: servingTower?.id, aimedID: aimedTower?.id, radiusKm: radiusKm)
+                        .frame(height: 340)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .environment(\.layoutDirection, .leftToRight)
+
+                    if let st = model.towerStatus { Text(st).font(.footnote).foregroundColor(Theme.orange) }
+
+                    if let t = aimedTower {
+                        towerRow(t, title: t.id == servingTower?.id ? "السهم على البرج المتصل" : "السهم على برج")
+                    }
+                    if let t = servingTower {
+                        if t.id != aimedTower?.id { towerRow(t, title: "البرج المتصل") }
+                    } else if !model.towers.isEmpty, let cid = s["cell_id"] {
+                        Text("برجك (Cell ID \(cid)) مو مسجل في OpenCelliD. وجّه على الرادار.")
+                            .font(.footnote).foregroundColor(Theme.secondaryText)
+                    }
+
+                    HStack(spacing: 8) {
+                        Button(model.loadingTowers ? "جاري..." : "حدّث الأبراج") { Task { await fetchTowers() } }
+                            .buttonStyle(SecondaryGlassButtonStyle())
+                            .disabled(model.loadingTowers || userCoord == nil)
+                        Button(editingKey ? "إلغاء" : "مفتاح OpenCelliD") { editingKey.toggle(); keyInput = apiKey }
+                            .buttonStyle(SecondaryGlassButtonStyle())
+                    }
+                    if apiKey.isEmpty || editingKey {
+                        FieldLabel("مفتاح OpenCelliD (pk...)")
+                        GlassField(placeholder: "pk.xxxxxxxx", text: $keyInput, keyboard: .asciiCapable)
+                        Button("احفظ المفتاح") {
+                            apiKey = keyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                            Keychain.set(apiKey, for: "opencellid")
+                            editingKey = false
+                            Task { await fetchTowers() }
+                        }
+                        .buttonStyle(PrimaryGlassButtonStyle())
+                    }
+                    legend
+                }
+
+                if !router.neighborCells.isEmpty {
+                    GlassCard(title: "خلايا جارة يلقطها الراوتر", icon: "dot.radiowaves.left.and.right") {
+                        ForEach(Array(router.neighborCells.prefix(12).enumerated()), id: \.offset) { _, c in
+                            HStack {
+                                Text("PCI \(c["pci"] ?? c["PCI"] ?? "—")").font(.system(size: 14, weight: .semibold))
+                                Spacer()
+                                Text([c["band"], c["earfcn"] ?? c["arfcn"] ?? c["freq"], c["rsrp"] ?? c["RSRP"]].compactMap { $0 }.joined(separator: " • "))
+                                    .font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+                                    .environment(\.layoutDirection, .leftToRight)
+                            }
+                            .foregroundColor(.white)
+                        }
+                    }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .environment(\.layoutDirection, .rightToLeft)
+        .onAppear { compass.start(); UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear { compass.stop(); UIApplication.shared.isIdleTimerDisabled = false }
+        .onChange(of: radiusKm) { _ in Task { await fetchTowers() } }
+        .task {
+            if router.plmnNumeric == nil { await router.loadPLMN() }
+            var n = 0
+            let haptic = UINotificationFeedbackGenerator()
+            while !Task.isCancelled {
+                await router.refreshSignal()
+                let sc = SignalScore.score(router.signal)
+                model.currentScore = sc
+                if model.scanning, let h = compass.heading, let sc {
+                    if model.center == nil { model.center = h }
+                    model.record(heading: h, score: sc)
+                }
+                // هل وصلنا لأقوى اتجاه؟
+                var nowAligned = false
+                if let b = model.best, let h = compass.heading, let sc, b.score >= 0.35 {
+                    nowAligned = abs(Geo.diff(h, b.heading)) <= 5 && sc >= b.score * 0.95
+                }
+                if nowAligned && !model.aligned { haptic.notificationOccurred(.success) }
+                model.aligned = nowAligned
+                if n % 10 == 0 { await router.refreshNeighbors() }
+                if n == 3 && model.towers.isEmpty && !apiKey.isEmpty { await fetchTowers() }
+                n += 1
+                try? await Task.sleep(nanoseconds: 800_000_000)
+            }
+        }
+    }
+
+    private func fetchTowers() async {
+        guard let u = userCoord else { model.towerStatus = "أنتظر موقعك..."; return }
+        await model.loadTowers(key: apiKey, at: u, radiusKm: radiusKm)
+    }
+
+    private func towerRow(_ t: CellTower, title: String) -> some View {
+        let serving = t.id == servingTower?.id
+        let bearing = userCoord.map { Geo.bearing($0, t.coord) }
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.system(size: 14, weight: .semibold)).foregroundColor(serving ? Theme.green : .white)
+            Text("\(t.operatorName) • \(t.radio == "NR" ? "5G" : "4G") • موقع \(t.site) • \(t.cellIDs.count) خلية")
+                .font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+            HStack {
+                if let d = distanceKm(t) { Text(String(format: "%.2f كم", d)) }
+                if let b = bearing { Text("• \(Int(b))° \(Geo.compassName(b))") }
+            }
+            .font(.system(size: 13, weight: .medium)).foregroundColor(.white)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .glass(cornerRadius: 16, highlighted: serving)
+    }
+
+    private var legend: some View {
+        HStack(spacing: 12) {
+            legendDot(Color(red: 0.3, green: 0.85, blue: 0.4), "متصل")
+            legendDot(Color(red: 0.50, green: 0.47, blue: 0.87), "STC")
+            legendDot(Color(red: 0.85, green: 0.35, blue: 0.19), "موبايلي")
+            legendDot(Color(red: 0.11, green: 0.62, blue: 0.46), "زين")
+        }
+        .font(.system(size: 12))
+        .foregroundColor(Theme.secondaryText)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func legendDot(_ c: Color, _ t: String) -> some View {
+        HStack(spacing: 4) { Circle().fill(c).frame(width: 9, height: 9); Text(t) }
+    }
+}
