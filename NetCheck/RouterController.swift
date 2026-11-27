@@ -611,6 +611,21 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
     // MARK: WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { isLoading = true }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if recording, let url = navigationAction.request.url, url.scheme != "about" {
+            let method = navigationAction.request.httpMethod ?? "GET"
+            var line = "{\"t\":\"nav\",\"method\":\"\(method)\",\"url\":\"\(url.absoluteString)\""
+            if let body = navigationAction.request.httpBody, let text = String(data: body, encoding: .utf8) {
+                line += ",\"body\":\"\(text.replacingOccurrences(of: "\"", with: "'"))\""
+            }
+            line += "}"
+            let time = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
+            netLog.append("[\(time)] \(line)")
+        }
+        decisionHandler(.allow)
+    }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isLoading = false
         Task { await autoFillAfterLoad() }
@@ -719,6 +734,28 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         W.prototype = OWS.prototype; W.CONNECTING = 0; W.OPEN = 1; W.CLOSING = 2; W.CLOSED = 3;
         window.WebSocket = W;
       }
+      // النماذج العادية (Form): تعبئة الخانات والضغط على الزر
+      const logForm = (f, btn) => {
+        try {
+          const fd = new FormData(f);
+          if (btn && btn.name) fd.append(btn.name, btn.value || '');
+          const body = new URLSearchParams(fd).toString();
+          send({ t: 'form', method: (f.getAttribute('method') || 'GET').toUpperCase(), url: f.action || location.href, body: cut(mask(body)) });
+        } catch (e) {}
+      };
+      document.addEventListener('submit', (e) => logForm(e.target, e.submitter), true);
+      const fs = HTMLFormElement.prototype.submit;
+      HTMLFormElement.prototype.submit = function () { logForm(this); return fs.apply(this, arguments); };
+      // الأزرار والروابط اللي تشغل أوامر (onclick / javascript:)
+      document.addEventListener('click', (e) => {
+        const el = e.target && e.target.closest ? e.target.closest('button, input[type=button], input[type=submit], a, [onclick]') : null;
+        if (!el) return;
+        const label = (el.innerText || el.value || el.getAttribute('title') || '').trim().slice(0, 40);
+        const href = el.getAttribute && el.getAttribute('href');
+        const oc = el.getAttribute && el.getAttribute('onclick');
+        send({ t: 'click', label, href: href || undefined, onclick: oc ? cut(oc) : undefined, page: location.pathname });
+      }, true);
+      send({ t: 'page', url: location.href });
     })();
     """
 
