@@ -2,6 +2,7 @@ import SwiftUI
 import MapKit
 import CoreLocation
 import UIKit
+import AudioToolbox
 
 // MARK: - البوصلة والموقع
 
@@ -164,13 +165,12 @@ enum OpenCellID {
         return nil
     }
 
-    static func page(key: String, box: (Double, Double, Double, Double), radio: String, offset: Int) async throws -> [[String: Any]] {
+    static func page(key: String, box: (Double, Double, Double, Double), offset: Int) async throws -> [[String: Any]] {
         var c = URLComponents(string: "https://opencellid.org/cell/getInArea")!
         c.queryItems = [
             URLQueryItem(name: "key", value: key),
             URLQueryItem(name: "BBOX", value: String(format: "%.5f,%.5f,%.5f,%.5f", box.0, box.1, box.2, box.3)),
             URLQueryItem(name: "mcc", value: "420"),
-            URLQueryItem(name: "radio", value: radio),
             URLQueryItem(name: "limit", value: "50"),
             URLQueryItem(name: "offset", value: String(offset)),
             URLQueryItem(name: "format", value: "json"),
@@ -202,24 +202,26 @@ enum OpenCellID {
             for j in 0..<nLon {
                 let box = (center.latitude - dLat + Double(i) * stepLat, center.longitude - dLon + Double(j) * stepLon,
                            center.latitude - dLat + Double(i + 1) * stepLat, center.longitude - dLon + Double(j + 1) * stepLon)
-                for radio in ["LTE", "NR"] {
-                    var offset = 0
-                    while offset < 150 {
-                        let got = try await page(key: key, box: box, radio: radio, offset: offset)
-                        raw += got
-                        if got.count < 50 { break }
-                        offset += 50
-                    }
+                var offset = 0
+                while offset < 200 {
+                    let got = try await page(key: key, box: box, offset: offset)
+                    raw += got
+                    if got.count < 50 { break }
+                    offset += 50
                 }
             }
         }
         // تجميع الخلايا في مواقع (eNB / gNB)
         var groups: [String: CellTower] = [:]
         var sums: [String: (Double, Double, Int)] = [:]
+        var seen = Set<String>()
         for c in raw {
             guard let mnc = intValue(c["mnc"]), let cid = intValue(c["cellid"]),
                   let lat = dbl(c["lat"]), let lon = dbl(c["lon"]) else { continue }
-            let radio = (c["radio"] as? String ?? "LTE").uppercased()
+            let radio = (c["radio"] as? String ?? "").uppercased()
+            // 4G و 5G بس — نشيل 2G و 3G
+            guard radio == "LTE" || radio == "NR" else { continue }
+            guard seen.insert("\(mnc)-\(radio)-\(cid)").inserted else { continue }
             let site = radio == "NR" ? cid / 4096 : cid / 256
             let id = "\(mnc)-\(radio)-\(site)"
             let s = sums[id] ?? (0, 0, 0)
@@ -255,6 +257,31 @@ final class AlignModel: ObservableObject {
     @Published var loadingTowers = false
     @Published var towerStatus: String?
     @Published var aligned = false
+
+    // وضع "الجوال بيدي": قراءة الراوتر بس
+    @Published var history: [Double] = []
+    @Published var peak: Double?
+    @Published var peakSignal: [String: String] = [:]
+    @Published var atPeak = false
+    @Published var backToPeak = false
+    private var dropped = false
+
+    /// يرجع: 1 = قمة جديدة، 2 = رجع للقمة، 0 = لا شي
+    func handSample(_ sc: Double, signal: [String: String]) -> Int {
+        history.append(sc)
+        if history.count > 90 { history.removeFirst(history.count - 90) }
+        guard let p = peak else { peak = sc; peakSignal = signal; atPeak = true; return 0 }
+        if sc > p + 0.01 {
+            peak = sc; peakSignal = signal; atPeak = true; dropped = false; backToPeak = false
+            return 1
+        }
+        if sc < p * 0.9 { dropped = true; backToPeak = false }
+        atPeak = sc >= p * 0.97
+        if atPeak && dropped { dropped = false; backToPeak = true; return 2 }
+        return 0
+    }
+
+    func resetPeak() { history = []; peak = nil; peakSignal = [:]; atPeak = false; backToPeak = false; dropped = false }
 
     static let step = 5.0
 
@@ -529,6 +556,7 @@ struct AntennaAlignView: View {
     @AppStorage("alignRadiusKm") private var radiusKm = 2.0
     @AppStorage("alignSavedHeading") private var savedHeading = -1.0
     @AppStorage("alignSavedScore") private var savedScore = 0.0
+    @AppStorage("alignHandMode") private var handMode = true
 
     private var s: [String: String] { router.signal }
     private var userCoord: CLLocationCoordinate2D? { compass.location?.coordinate }
@@ -543,7 +571,15 @@ struct AntennaAlignView: View {
         return candidates.first(where: { $0.radio == "LTE" && $0.site == eci / 256 })
     }
 
+    private var servingBearing: Double? {
+        guard let u = userCoord, let t = servingTower else { return nil }
+        return Geo.bearing(u, t.coord)
+    }
+
+    private var hasNR: Bool { signalValue(s["nrrsrp"]) != nil || signalValue(s["nrsinr"]) != nil }
+
     private var aimedTower: CellTower? {
+        guard !handMode else { return nil }
         guard let u = userCoord, let h = compass.heading else { return nil }
         let withDiff = model.towers.map { ($0, abs(Geo.diff(h, Geo.bearing(u, $0.coord)))) }.filter { $0.1 <= 7 }
         return withDiff.min(by: { $0.1 < $1.1 })?.0
@@ -587,7 +623,16 @@ struct AntennaAlignView: View {
                     SignalTile(title: "4G SINR", raw: s["sinr"], q: quality(signalValue(s["sinr"]), excellent: 20, good: 13, fair: 0))
                 }
 
+                Picker("", selection: $handMode) {
+                    Text("الجوال بيدي").tag(true)
+                    Text("الجوال على الأنتينا").tag(false)
+                }
+                .pickerStyle(.segmented)
+
+                if handMode { handCard }
+
                 // الرادار
+                if !handMode {
                 GlassCard(highlighted: model.aligned) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -647,6 +692,7 @@ struct AntennaAlignView: View {
                             .font(.footnote).foregroundColor(Theme.orange)
                     }
                 }
+                }
 
                 // الخريطة
                 GlassCard(title: "الأبراج حولك", icon: "map") {
@@ -657,7 +703,8 @@ struct AntennaAlignView: View {
                     }
                     .pickerStyle(.segmented)
 
-                    TowerMapView(user: userCoord, heading: compass.heading, bestHeading: model.best?.heading,
+                    TowerMapView(user: userCoord, heading: handMode ? nil : compass.heading,
+                                 bestHeading: handMode ? servingBearing : model.best?.heading,
                                  towers: model.towers, servingID: servingTower?.id, aimedID: aimedTower?.id, radiusKm: radiusKm)
                         .frame(height: 340)
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -669,9 +716,11 @@ struct AntennaAlignView: View {
                         towerRow(t, title: t.id == servingTower?.id ? "السهم على البرج المتصل" : "السهم على برج")
                     }
                     if let t = servingTower {
-                        if t.id != aimedTower?.id { towerRow(t, title: "البرج المتصل") }
+                        if t.id != aimedTower?.id {
+                            towerRow(t, title: handMode ? "البرج المتصل • وجّه الأنتينا على الخط الأخضر" : "البرج المتصل")
+                        }
                     } else if !model.towers.isEmpty, let cid = s["cell_id"] {
-                        Text("برجك (Cell ID \(cid)) مو مسجل في OpenCelliD. وجّه على الرادار.")
+                        Text("برجك (Cell ID \(cid)) مو مسجل في OpenCelliD. اعتمد على العدّاد.")
                             .font(.footnote).foregroundColor(Theme.secondaryText)
                     }
 
@@ -725,6 +774,13 @@ struct AntennaAlignView: View {
                 await router.refreshSignal()
                 let sc = SignalScore.score(router.signal)
                 model.currentScore = sc
+                if handMode, let sc {
+                    switch model.handSample(sc, signal: router.signal) {
+                    case 1: haptic.notificationOccurred(.success); AudioServicesPlaySystemSound(1057)
+                    case 2: haptic.notificationOccurred(.success); AudioServicesPlaySystemSound(1054)
+                    default: break
+                    }
+                }
                 if model.scanning, let h = compass.heading, let sc {
                     if model.center == nil { model.center = h }
                     model.record(heading: h, score: sc)
@@ -744,6 +800,59 @@ struct AntennaAlignView: View {
         }
     }
 
+    private var handCard: some View {
+        let sc = model.currentScore
+        let peak = model.peak
+        return GlassCard(highlighted: model.atPeak) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("الإشارة الحين").font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                    Text(sc.map { "\(Int($0 * 100))%" } ?? "—")
+                        .font(.system(size: 54, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundColor(SignalScore.color(sc))
+                        .numericTransition()
+                    Text(SignalScore.label(sc)).font(.system(size: 14, weight: .semibold)).foregroundColor(SignalScore.color(sc))
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("أعلى قراءة").font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                    Text(peak.map { "\(Int($0 * 100))%" } ?? "—")
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .foregroundColor(Theme.mint)
+                    if let p = model.peakSignal["nrrsrp"] ?? model.peakSignal["rsrp"] {
+                        Text(p).font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                            .environment(\.layoutDirection, .leftToRight)
+                    }
+                }
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.1))
+                    Capsule().fill(SignalScore.color(sc)).frame(width: g.size.width * CGFloat(sc ?? 0))
+                    if let peak {
+                        Rectangle().fill(Theme.mint).frame(width: 3, height: 22).offset(x: g.size.width * CGFloat(peak) - 1.5)
+                    }
+                }
+                .environment(\.layoutDirection, .leftToRight)
+            }
+            .frame(height: 22)
+            Sparkline(values: model.history.map { $0 * 100 })
+                .frame(height: 60)
+                .environment(\.layoutDirection, .leftToRight)
+            Text(model.backToPeak && model.atPeak ? "رجعت للقمة: ثبّت هنا" :
+                 model.atPeak ? "على أعلى قراءة: ثبّت" :
+                 (peak == nil ? "حرّك الأنتينا ببطء وراقب الرقم" : "حرّك الأنتينا ببطء… ارجع للقمة"))
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(model.atPeak ? Theme.green : .white)
+                .frame(maxWidth: .infinity)
+            Text("التقييم: 5G وزنه 70% و 4G وزنه 30% (RSRP + SINR). صوت واهتزاز مع كل قمة جديدة.")
+                .font(.footnote).foregroundColor(Theme.secondaryText)
+            Button("ابدأ من جديد") { model.resetPeak() }
+                .buttonStyle(SecondaryGlassButtonStyle())
+        }
+    }
+
     private func fetchTowers() async {
         guard let u = userCoord else { model.towerStatus = "أنتظر موقعك..."; return }
         await model.loadTowers(key: apiKey, at: u, radiusKm: radiusKm)
@@ -754,7 +863,7 @@ struct AntennaAlignView: View {
         let bearing = userCoord.map { Geo.bearing($0, t.coord) }
         return VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.system(size: 14, weight: .semibold)).foregroundColor(serving ? Theme.green : .white)
-            Text("\(t.operatorName) • \(t.radio == "NR" ? "5G" : "4G") • موقع \(t.site) • \(t.cellIDs.count) خلية")
+            Text("\(t.operatorName) • \(t.radio == "NR" ? "5G" : (serving && hasNR ? "4G + 5G" : "4G")) • موقع \(t.site) • \(t.cellIDs.count) خلية")
                 .font(.system(size: 13)).foregroundColor(Theme.secondaryText)
             HStack {
                 if let d = distanceKm(t) { Text(String(format: "%.2f كم", d)) }
