@@ -674,6 +674,123 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         _ = handle(await apiGet("/api/net/net-mode")) { netMode = $0 }
     }
 
+    // MARK: قفل الترددات / البرج (صفحة المطورين: /api/net/lock-freq)
+
+    struct LockSide: Equatable {
+        var mode: String          // 3 = نطاقات، 1 = تردد، 2 = خلية (تردد + PCI)، 0 = بدون قفل
+        var bands: [Int]
+        var freq: String = ""
+        var pci: String = ""
+    }
+
+    @Published var lockLTE: LockSide?
+    @Published var lockNR: LockSide?
+    @Published var supportedLTEBands: [Int] = []
+    @Published var lockStatus: String?
+
+    static let lockReadJS = """
+    try {
+      const r = await fetch('/api/net/lock-freq', { credentials: 'include', cache: 'no-store' });
+      const doc = new DOMParser().parseFromString(await r.text(), 'text/xml');
+      const code = doc.querySelector('error code')?.textContent;
+      if (code) return (code === '100003' || code === '125002') ? 'ERR_LOGIN' : 'ERR_READ ' + code;
+      const side = (tag) => {
+        const el = doc.querySelector(tag);
+        if (!el) return null;
+        const items = Array.from(el.querySelectorAll('freq_info')).map(f => ({
+          band: (f.querySelector('band')?.textContent || '').trim(),
+          freq: (f.querySelector('freq')?.textContent || '').trim(),
+          pci: (f.querySelector('pci')?.textContent || '').trim() }));
+        return { mode: (el.querySelector('lock_mode')?.textContent || '').trim(),
+                 all: (el.querySelector('all_bands')?.textContent || '').trim(), items };
+      };
+      let supported = '';
+      try {
+        const b = new DOMParser().parseFromString(await (await fetch('/api/net/lte-band-info', { credentials: 'include' })).text(), 'text/xml');
+        supported = b.querySelector('supported_lte_band_list')?.textContent || '';
+      } catch (e) {}
+      return JSON.stringify({ lte: side('lte_info'), nr: side('nr_info'), supported });
+    } catch (e) { return 'ERR_NOAPI'; }
+    """
+
+    func loadLockFreq() async {
+        lockStatus = nil
+        await ensurePageLoaded()
+        var json = await runJS(Self.lockReadJS, args: [:])
+        if json == "ERR_LOGIN", await ensureLoggedIn() { json = await runJS(Self.lockReadJS, args: [:]) }
+        guard let data = json.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            lockStatus = json == "ERR_LOGIN" ? "⚠️ احفظ باسورد الراوتر واضغط اتصال." : "⚠️ راوترك ما يدعم قفل الترددات من هنا (\(json.prefix(40)))."
+            return
+        }
+        func parse(_ any: Any?) -> LockSide? {
+            guard let d = any as? [String: Any] else { return nil }
+            let items = d["items"] as? [[String: String]] ?? []
+            let all = (d["all"] as? String ?? "").split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            let bands = all.isEmpty ? items.compactMap { Int($0["band"] ?? "") } : all
+            return LockSide(mode: d["mode"] as? String ?? "", bands: bands,
+                            freq: items.first?["freq"] ?? "", pci: items.first?["pci"] ?? "")
+        }
+        lockLTE = parse(obj["lte"])
+        lockNR = parse(obj["nr"])
+        if let hex = obj["supported"] as? String, let v = UInt64(hex, radix: 16) {
+            supportedLTEBands = (1...64).filter { v & (UInt64(1) << UInt64($0 - 1)) != 0 }
+        }
+    }
+
+    private func sideXML(_ tag: String, _ s: LockSide) -> String {
+        var x = "<\(tag)><lock_mode>\(s.mode)</lock_mode><freq_infos>"
+        if s.mode == "3" {
+            for b in s.bands { x += "<freq_info><band>\(b)</band></freq_info>" }
+        } else if s.mode != "0" {
+            x += "<freq_info><band>\(s.bands.first ?? 0)</band><freq>\(s.freq)</freq>"
+            if !s.pci.isEmpty { x += "<pci>\(s.pci)</pci>" }
+            x += "</freq_info>"
+        }
+        x += "</freq_infos><all_bands>\(s.bands.map(String.init).joined(separator: ","))</all_bands></\(tag)>"
+        return x
+    }
+
+    /// يرسل القفل للراوتر ويقرأه مرة ثانية عشان نتأكد إنه انحفظ
+    func applyLock(lte: LockSide?, nr: LockSide?) async {
+        lockStatus = "جاري التطبيق..."
+        var body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request>"
+        if let lte { body += sideXML("lte_info", lte) }
+        if let nr { body += sideXML("nr_info", nr) }
+        body += "</request>"
+        let r = await postRaw("/api/net/lock-freq", body: body)
+        if r == "OK" {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            await loadLockFreq()
+            lockStatus = "✅ انحفظ في الراوتر. ممكن ينقطع النت ثواني وهو يتصل بالبرج."
+        } else {
+            lockStatus = "⚠️ الراوتر رفض (\(r.prefix(50)))."
+        }
+    }
+
+    /// يقرأ البرج الحالي من الإشارة: النطاق والتردد ورقم الخلية
+    func currentCell(nr: Bool) async -> (band: String, freq: String, pci: String)? {
+        await refreshSignal()
+        let s = signal
+        func num(_ v: String?) -> String {
+            guard let v else { return "" }
+            if let r = v.range(of: "DL:") {
+                return String(v[r.upperBound...].prefix { $0.isNumber })
+            }
+            return v.filter(\.isNumber)
+        }
+        if nr {
+            let band = num(s["nrband"] ?? s["nr_band"])
+            let freq = num(s["nrearfcn"] ?? s["nrdlfreq"] ?? s["nr_arfcn"])
+            let pci = num(s["nrpci"] ?? s["nr_pci"])
+            return (band.isEmpty && freq.isEmpty && pci.isEmpty) ? nil : (band, freq, pci)
+        }
+        let band = num(s["band"])
+        let freq = num(s["earfcn"] ?? s["dlfrequency"] ?? s["ltedlfreq"])
+        let pci = num(s["pci"])
+        return (band.isEmpty && freq.isEmpty && pci.isEmpty) ? nil : (band, freq, pci)
+    }
+
     // MARK: 5G
 
     /// اسم حقل باندات 5G في الراوتر (يختلف حسب الموديل)

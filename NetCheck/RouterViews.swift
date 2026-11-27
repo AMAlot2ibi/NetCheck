@@ -651,6 +651,8 @@ struct NetworkModeView: View {
                     NRBandCard()
                 }
 
+                LockFreqCard()
+
                 RawInfoCard()
             }
         }
@@ -659,6 +661,7 @@ struct NetworkModeView: View {
         .task {
             await router.loadNetworkModes()
             syncSelection()
+            await router.loadLockFreq()
         }
         .onReceive(router.$netMode) { _ in syncSelection() }
     }
@@ -754,6 +757,155 @@ struct RouterBrowserView: View {
         .environment(\.layoutDirection, .rightToLeft)
         .onAppear {
             if !router.pageOpened { router.open(ip: router.routerIP) }
+        }
+    }
+}
+
+// MARK: - قفل الترددات والبرج (المطور)
+
+struct LockFreqCard: View {
+    @EnvironmentObject var router: RouterController
+    @State private var selLTE: Set<Int> = []
+    @State private var selNR: Set<Int> = []
+    @State private var manualNR = false
+    @State private var manualMode = "2"
+    @State private var band = ""
+    @State private var freq = ""
+    @State private var pci = ""
+
+    private let nrCandidates = [1, 3, 28, 41, 77, 78, 79]
+
+    private func modeText(_ s: RouterController.LockSide?) -> String {
+        guard let s else { return "—" }
+        switch s.mode {
+        case "3": return "نطاقات: " + s.bands.map(String.init).joined(separator: "، ")
+        case "1": return "تردد \(s.freq) (نطاق \(s.bands.first.map(String.init) ?? "?"))"
+        case "2": return "خلية PCI \(s.pci) • تردد \(s.freq) • نطاق \(s.bands.first.map(String.init) ?? "?")"
+        case "0": return "بدون قفل"
+        default: return "وضع \(s.mode)"
+        }
+    }
+
+    var body: some View {
+        GlassCard(title: "قفل الترددات والبرج (المطور)", icon: "antenna.radiowaves.left.and.right") {
+            VStack(alignment: .leading, spacing: 6) {
+                InfoRow(label: "4G الحالي", value: modeText(router.lockLTE), mono: false)
+                InfoRow(label: "5G الحالي", value: modeText(router.lockNR), mono: false)
+                Button("اقرأ من الراوتر") { Task { await router.loadLockFreq(); sync() } }
+                    .buttonStyle(SecondaryGlassButtonStyle())
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                FieldLabel("قفل النطاقات 4G")
+                bandGrid(router.supportedLTEBands.isEmpty ? RouterBands.common : router.supportedLTEBands, prefix: "B", sel: $selLTE)
+                FieldLabel("قفل النطاقات 5G")
+                bandGrid(Array(Set(nrCandidates + (router.lockNR?.bands ?? []))).sorted(), prefix: "n", sel: $selNR)
+                Button("ثبّت النطاقات المختارة") {
+                    Task {
+                        await router.applyLock(
+                            lte: selLTE.isEmpty ? nil : .init(mode: "3", bands: selLTE.sorted()),
+                            nr: selNR.isEmpty ? nil : .init(mode: "3", bands: selNR.sorted()))
+                    }
+                }
+                .buttonStyle(PrimaryGlassButtonStyle())
+                .disabled(selLTE.isEmpty && selNR.isEmpty)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                FieldLabel("قفل يدوي على برج / خلية")
+                HStack(spacing: 8) {
+                    ForEach([false, true], id: \.self) { isNR in
+                        Button(isNR ? "5G" : "4G") { manualNR = isNR }
+                            .font(.system(size: 14, weight: manualNR == isNR ? .bold : .regular))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .glass(cornerRadius: 12, highlighted: manualNR == isNR)
+                            .buttonStyle(.plain)
+                    }
+                    ForEach(["2", "1"], id: \.self) { code in
+                        Button(code == "2" ? "خلية" : "تردد فقط") { manualMode = code }
+                            .font(.system(size: 14, weight: manualMode == code ? .bold : .regular))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .glass(cornerRadius: 12, highlighted: manualMode == code)
+                            .buttonStyle(.plain)
+                    }
+                }
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        FieldLabel("النطاق (Band)")
+                        GlassField(placeholder: manualNR ? "78" : "3", text: $band, keyboard: .numberPad)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        FieldLabel(manualNR ? "التردد (ARFCN)" : "التردد (EARFCN)")
+                        GlassField(placeholder: manualNR ? "636666" : "1300", text: $freq, keyboard: .numberPad)
+                    }
+                    if manualMode == "2" {
+                        VStack(alignment: .leading, spacing: 4) {
+                            FieldLabel("رقم الخلية (PCI)")
+                            GlassField(placeholder: "123", text: $pci, keyboard: .numberPad)
+                        }
+                    }
+                }
+                HStack(spacing: 8) {
+                    Button {
+                        Task {
+                            if let c = await router.currentCell(nr: manualNR) {
+                                band = c.band; freq = c.freq; pci = c.pci
+                                router.lockStatus = "عبّيت بيانات البرج الحالي. تأكد منها واضغط اقفل."
+                            } else {
+                                router.lockStatus = "⚠️ ما قدرت أقرأ بيانات البرج من الإشارة. اكتبها يدوي."
+                            }
+                        }
+                    } label: { Label("البرج الحالي", systemImage: "dot.radiowaves.left.and.right") }
+                    .buttonStyle(SecondaryGlassButtonStyle())
+                    Button("اقفل على البرج") {
+                        hideKeyboard()
+                        guard let b = Int(band) else { return }
+                        let side = RouterController.LockSide(mode: manualMode, bands: [b], freq: freq, pci: manualMode == "2" ? pci : "")
+                        Task {
+                            if manualNR { await router.applyLock(lte: router.lockLTE, nr: side) }
+                            else { await router.applyLock(lte: side, nr: router.lockNR) }
+                        }
+                    }
+                    .buttonStyle(PrimaryGlassButtonStyle())
+                    .disabled(Int(band) == nil || freq.isEmpty || (manualMode == "2" && pci.isEmpty))
+                }
+            }
+
+            Button("فك كل الأقفال (كل النطاقات)") {
+                let lte = router.supportedLTEBands.isEmpty ? RouterBands.common : router.supportedLTEBands
+                Task { await router.applyLock(lte: .init(mode: "3", bands: lte), nr: .init(mode: "3", bands: nrCandidates)) }
+            }
+            .buttonStyle(SecondaryGlassButtonStyle())
+
+            if let s = router.lockStatus { Text(s).font(.footnote).foregroundColor(.white) }
+            Text("القفل على برج يثبّت اتصالك عليه (أفضل إشارة وبنق أثبت)، بس لو البرج طاح أو ضعف بينقطع النت: ارجع اضغط \"فك كل الأقفال\". \"البرج الحالي\" يعبّي الخانات من الإشارة.")
+                .font(.footnote).foregroundColor(Theme.secondaryText)
+        }
+        .onAppear { sync() }
+    }
+
+    private func sync() {
+        if let l = router.lockLTE, l.mode == "3" { selLTE = Set(l.bands) }
+        if let n = router.lockNR, n.mode == "3" { selNR = Set(n.bands) }
+    }
+
+    private func bandGrid(_ bands: [Int], prefix: String, sel: Binding<Set<Int>>) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
+            ForEach(bands, id: \.self) { b in
+                let on = sel.wrappedValue.contains(b)
+                Button {
+                    if on { sel.wrappedValue.remove(b) } else { sel.wrappedValue.insert(b) }
+                } label: {
+                    Text("\(prefix)\(b)")
+                        .font(.system(size: 13, weight: on ? .bold : .regular, design: .rounded))
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .glass(cornerRadius: 10, highlighted: on)
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 }
