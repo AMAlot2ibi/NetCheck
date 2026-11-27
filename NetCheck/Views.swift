@@ -624,6 +624,7 @@ struct RouterView: View {
     @State private var showModes = false
     @State private var showWeb = false
     @State private var showCell = false
+    @State private var showAlign = false
 
     private var ip: String { routerIP.isEmpty ? "192.168.8.1" : routerIP }
 
@@ -803,6 +804,22 @@ struct RouterView: View {
                         }
                         .buttonStyle(.plain)
 
+                        Button { showAlign = true } label: {
+                            HStack {
+                                Image(systemName: "location.north.line.fill").foregroundColor(Theme.cyan)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("توجيه الأنتينا").font(.system(size: 16, weight: .semibold))
+                                    Text("بوصلة + رادار + خريطة الأبراج").font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.left")
+                            }
+                            .foregroundColor(.white)
+                            .padding(16)
+                            .glass(cornerRadius: 24)
+                        }
+                        .buttonStyle(.plain)
+
                         Button { showWeb = true } label: {
                             HStack {
                                 Image(systemName: "safari").foregroundColor(Theme.cyan)
@@ -827,6 +844,10 @@ struct RouterView: View {
                     .frame(maxWidth: .infinity)
                 }
             }
+        }
+        .fullScreenCover(isPresented: $showAlign) {
+            AntennaAlignView()
+                .environmentObject(router)
         }
         .sheet(isPresented: $showCell) {
             ConnectedCellView()

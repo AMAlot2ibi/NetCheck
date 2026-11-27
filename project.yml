@@ -30,6 +30,7 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         UIUserInterfaceStyle: Dark
+        NSLocationWhenInUseUsageDescription: "يحتاج التطبيق موقعك والبوصلة عشان يعرض الأبراج حولك ويوجّه الأنتينا"
         NSLocalNetworkUsageDescription: "يحتاج التطبيق يفحص الراوتر والبلايستيشن على شبكتك"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

@@ -313,6 +313,47 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         _ = handle(await apiGet("/api/net/net-mode")) { netMode = $0 }
         if case .ok(let plmn) = await apiGet("/api/net/current-plmn") {
             operatorName = plmn["FullName"] ?? plmn["ShortName"]
+            plmnNumeric = plmn["Numeric"]
+        }
+    }
+
+    @Published var plmnNumeric: String?
+    @Published var neighborCells: [[String: String]] = []
+
+    func loadPLMN() async {
+        if case .ok(let plmn) = await apiGet("/api/net/current-plmn") {
+            operatorName = plmn["FullName"] ?? plmn["ShortName"]
+            plmnNumeric = plmn["Numeric"]
+        }
+    }
+
+    static let neighborJS = """
+    try {
+      const out = [];
+      for (const path of ['/api/net/neighbor-cell-info', '/api/device/neighbor-cell', '/api/net/ncell-info', '/api/net/cell-info']) {
+        try {
+          const r = await fetch(path, { credentials: 'include', cache: 'no-store' });
+          const doc = new DOMParser().parseFromString(await r.text(), 'text/xml');
+          if (doc.querySelector('error') || !doc.querySelector('response')) continue;
+          Array.from(doc.querySelectorAll('response *')).forEach(el => {
+            const kids = Array.from(el.children);
+            if (kids.length >= 2 && kids.every(k => k.children.length === 0) && kids.some(k => /pci/i.test(k.tagName))) {
+              const o = {}; kids.forEach(k => o[k.tagName.toLowerCase()] = (k.textContent || '').trim());
+              out.push(o);
+            }
+          });
+          if (out.length) break;
+        } catch (e) {}
+      }
+      return JSON.stringify(out);
+    } catch (e) { return '[]'; }
+    """
+
+    func refreshNeighbors() async {
+        let json = await runJS(Self.neighborJS, args: [:])
+        if let data = json.data(using: .utf8),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: String]] {
+            neighborCells = arr
         }
     }
 
