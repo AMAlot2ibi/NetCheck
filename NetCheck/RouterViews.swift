@@ -665,3 +665,64 @@ struct NetworkModeView: View {
         }
     }
 }
+
+// MARK: - صفحة الراوتر كاملة (متصفح)
+
+struct RouterBrowserView: View {
+    @EnvironmentObject var router: RouterController
+    @Environment(\.presentationMode) private var presentationMode
+
+    private func circle(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 42, height: 42)
+                .glassCapsule()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    var body: some View {
+        ZStack {
+            Theme.base.ignoresSafeArea()
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Button("تم") { presentationMode.wrappedValue.dismiss() }
+                        .buttonStyle(SecondaryGlassButtonStyle())
+                    Text(router.webView.url?.host ?? router.routerIP)
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundColor(Theme.secondaryText)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                    if router.isLoading { ProgressView().tint(.white) }
+                    circle("chevron.forward", label: "رجوع") { router.webView.goBack() }
+                    circle("chevron.backward", label: "تقدم") { router.webView.goForward() }
+                    circle("arrow.clockwise", label: "تحديث") {
+                        if router.pageOpened { router.webView.reload() } else { router.open(ip: router.routerIP) }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+
+                WebViewContainer(webView: router.webView)
+                    .ignoresSafeArea(edges: .bottom)
+            }
+            if let s = router.status {
+                VStack {
+                    Spacer()
+                    Text(s).font(.footnote).foregroundColor(.white)
+                        .padding(12)
+                        .glass(cornerRadius: 16)
+                        .padding()
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .environment(\.layoutDirection, .rightToLeft)
+        .onAppear {
+            if !router.pageOpened { router.open(ip: router.routerIP) }
+        }
+    }
+}

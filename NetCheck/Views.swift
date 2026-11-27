@@ -622,6 +622,7 @@ struct RouterView: View {
     @State private var showAdvanced = false
     @State private var showLog = false
     @State private var showModes = false
+    @State private var showWeb = false
 
     private var ip: String { routerIP.isEmpty ? "192.168.8.1" : routerIP }
 
@@ -785,8 +786,22 @@ struct RouterView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-                        webPanel
-                            .frame(height: hSize == .regular ? 640 : 480)
+                        Button { showWeb = true } label: {
+                            HStack {
+                                Image(systemName: "safari").foregroundColor(Theme.cyan)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("صفحة الراوتر").font(.system(size: 16, weight: .semibold))
+                                    Text(router.pageOpened ? "مفتوحة • اضغط عشان تتصفح" : "اضغط عشان تفتحها وتتصفح")
+                                        .font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.left")
+                            }
+                            .foregroundColor(.white)
+                            .padding(16)
+                            .glass(cornerRadius: 24)
+                        }
+                        .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 12)
@@ -795,6 +810,10 @@ struct RouterView: View {
                     .frame(maxWidth: .infinity)
                 }
             }
+        }
+        .fullScreenCover(isPresented: $showWeb) {
+            RouterBrowserView()
+                .environmentObject(router)
         }
         .sheet(isPresented: $showAdvanced) {
             RouterAdvancedView()
