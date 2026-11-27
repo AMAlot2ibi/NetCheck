@@ -361,9 +361,20 @@ final class R1Controller: ObservableObject {
     // نفتح الاتصال من داخل صفحة الـ R1 نفسها (نفس طريقة الصفحة)، والنتائج توصل للتطبيق
     static let pingStartJS = """
     try {
-      if (window.__ncPing) { try { window.__ncPing.send('end'); window.__ncPing.close(); } catch (e) {} }
+      if (window.__ncPing && !window.__ncShared) { try { window.__ncPing.send('end'); window.__ncPing.close(); } catch (e) {} }
       const post = (m) => { try { window.webkit.messageHandlers.r1ping.postMessage(String(m)); } catch (e) {} };
-      const ws = new WebSocket(URL);
+      // إذا صفحة الـ R1 فاتحة اتصال البنق، نستخدم نفس الاتصال
+      const page = window.__nc8082;
+      if (page && page.readyState === 1) {
+        window.__ncShared = true;
+        window.__ncPing = page;
+        window.__ncListener = (e) => post(e.data);
+        page.addEventListener('message', window.__ncListener);
+        page.send(MAC); page.send(IP);
+        return 'OK';
+      }
+      window.__ncShared = false;
+      const ws = PROTO ? new WebSocket(URL, PROTO) : new WebSocket(URL);
       window.__ncPing = ws;
       ws.onopen = () => { try { ws.send(MAC); ws.send(IP); } catch (e) { post('__error'); } };
       ws.onmessage = (e) => { post(e.data); try { ws.send('again'); } catch (x) {} };
@@ -374,12 +385,20 @@ final class R1Controller: ObservableObject {
     """
 
     static let pingNudgeJS = """
-    try { if (window.__ncPing && window.__ncPing.readyState === 1) window.__ncPing.send('again'); } catch (e) {}
+    try { if (window.__ncPing && !window.__ncShared && window.__ncPing.readyState === 1) window.__ncPing.send('again'); } catch (e) {}
     return 'OK';
     """
 
     static let pingStopJS = """
-    try { if (window.__ncPing) { try { window.__ncPing.send('end'); } catch (e) {} window.__ncPing.close(); window.__ncPing = null; } } catch (e) {}
+    try {
+      if (window.__ncShared && window.__ncPing) {
+        window.__ncPing.removeEventListener('message', window.__ncListener);
+      } else if (window.__ncPing) {
+        try { window.__ncPing.send('end'); } catch (e) {}
+        window.__ncPing.close();
+      }
+      window.__ncPing = null; window.__ncShared = false;
+    } catch (e) {}
     return 'OK';
     """
 
@@ -395,8 +414,26 @@ final class R1Controller: ObservableObject {
         pingError = nil
         pingRunning = true
 
+        // نحتاج "كلمة التعريف" حقت صفحة الـ R1: إذا ما عندنا، نفتح صفحة Host Filtering ثواني عشان نلقطها
+        if UserDefaults.standard.object(forKey: "r1WSProto") == nil {
+            pingError = "أجهّز اتصال البنق مع الـ R1..."
+            let href = await router.runJS("""
+            const a = Array.from(document.querySelectorAll('a')).find(x => /host\\s*filter/i.test(x.textContent || ''));
+            return a ? a.href : 'NONE';
+            """, args: [:])
+            if href != "NONE", let url = URL(string: href) {
+                router.webView.load(URLRequest(url: url))
+                for _ in 0..<20 where UserDefaults.standard.object(forKey: "r1WSProto") == nil {
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                }
+                try? await Task.sleep(nanoseconds: 800_000_000)
+            }
+            pingError = nil
+        }
+        let proto = UserDefaults.standard.string(forKey: "r1WSProto") ?? ""
+
         router.onR1Ping = { [weak self] s in self?.handlePing(s) }
-        let r = await router.runJS(Self.pingStartJS, args: ["URL": "ws://\(host):8082", "MAC": mac, "IP": ip])
+        let r = await router.runJS(Self.pingStartJS, args: ["URL": "ws://\(host):8082", "MAC": mac, "IP": ip, "PROTO": proto])
         if r != "OK" {
             pingError = "ما قدرت أبدأ البنق من الـ R1 (\(r.prefix(60)))."
             router.onR1Ping = nil
@@ -423,7 +460,8 @@ final class R1Controller: ObservableObject {
     private func handlePing(_ s: String) {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         if t == "__error" {
-            pingError = "الـ R1 رفض اتصال البنق. افتح صفحة الراوتر (Host Filtering) مرة وجرب."
+            UserDefaults.standard.removeObject(forKey: "r1WSProto")
+            pingError = "الـ R1 رفض اتصال البنق. اضغط \"ابدأ القياس\" مرة ثانية (بيجهّز الاتصال من صفحة Host Filtering)."
             return
         }
         if t == "__closed" { return }

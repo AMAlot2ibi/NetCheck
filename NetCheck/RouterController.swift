@@ -50,6 +50,12 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
             if let s = message.body as? String { onR1Ping?(s) }
             return
         }
+        // نحفظ "كلمة التعريف" اللي تستخدمها صفحة الـ R1 لاتصال البنق (8082)
+        if let text = message.body as? String, text.contains("\"ws-open\""), text.contains(":8082"),
+           let data = text.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            UserDefaults.standard.set(obj["proto"] as? String ?? "", forKey: "r1WSProto")
+        }
         guard recording, let text = message.body as? String else { return }
         let time = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
         netLog.append("[\(time)] \(text)")
@@ -808,7 +814,8 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
       if (OWS) {
         const W = function (u, p) {
           const ws = p ? new OWS(u, p) : new OWS(u);
-          send({ t: 'ws-open', url: String(u) });
+          if (String(u).indexOf(':8082') >= 0) window.__nc8082 = ws;
+          send({ t: 'ws-open', url: String(u), proto: p ? String(p) : '' });
           const s = ws.send;
           ws.send = function (d) { send({ t: 'ws-send', url: String(u), body: cut(mask(typeof d === 'string' ? d : '[binary]')) }); return s.apply(ws, arguments); };
           ws.addEventListener('message', (e) => send({ t: 'ws-recv', url: String(u), resp: cut(mask(typeof e.data === 'string' ? e.data : '[binary]')) }));
