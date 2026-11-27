@@ -409,6 +409,89 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         await loadPorts()
     }
 
+    // MARK: بورتات NetDuma R1 (صفحة Port Forwarding)
+
+    var isR1: Bool { profile == .netdumaR1 }
+
+    func loadR1Forwards() async {
+        await ensurePageLoaded()
+        let json = await runJS(Self.r1ListForwardsJS, args: [:])
+        guard let data = json.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            portsStatus = "⚠️ ما قدرت أقرأ بورتات الـ R1 (\(json.prefix(60)))."
+            return
+        }
+        forwards = arr.map { d in
+            let c = d["cells"] as? [String] ?? []
+            return Forward(name: c.first ?? "", proto: c.count > 2 ? c[2] : "",
+                           wan: c.count > 1 ? c[1] : "", lan: c.count > 1 ? c[1] : "",
+                           ip: c.count > 3 ? c[3] : "", enabled: true)
+        }
+    }
+
+    /// يحذف قواعد التطبيق القديمة (NC...) ويضيف بورتات الألعاب المختارة ويضغط Apply
+    func applyR1GamePorts(_ games: [GamePreset], ip: String) async {
+        guard let last = ip.split(separator: ".").last, Int(last) != nil else {
+            portsStatus = "⚠️ اكتب IP البلايستيشن في شبكة الـ R1 (مثل 192.168.88.176)."
+            return
+        }
+        portsStatus = games.isEmpty ? "جاري حذف بورتات التطبيق من الـ R1..." : "جاري إضافة البورتات في الـ R1..."
+        var rules: [[String: String]] = []
+        for proto in ["tcp", "udp"] {
+            let ranges = GamePreset.merged(games.flatMap { proto == "tcp" ? $0.tcp : $0.udp })
+            for (n, r) in ranges.enumerated() {
+                rules.append(["rule": "NC\(proto)\(n + 1)", "start": String(r.lowerBound),
+                              "end": String(r.upperBound), "proto": proto])
+            }
+        }
+        await ensurePageLoaded()
+        let r = await runJS(Self.r1SetForwardsJS, args: ["RULES": rules, "IPLAST": String(last), "PREFIX": "NC"])
+        if r == "OK" {
+            let names = games.map(\.title).joined(separator: "، ")
+            portsStatus = games.isEmpty ? "✅ حذفت بورتات التطبيق من الـ R1." : "✅ أضفت بورتات \(names) في الـ R1 وطبّقتها."
+        } else {
+            portsStatus = "⚠️ الـ R1 ما نفّذ (\(r.prefix(60)))."
+        }
+        await loadR1Forwards()
+    }
+
+    static let r1FormHelpersJS = """
+    const PF = '/cgi-bin/portforward.sh';
+    const post = async (body) => {
+      const r = await fetch(PF, { method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+      return r.status;
+    };
+    const list = async () => {
+      const t = await (await fetch(PF, { credentials: 'include', cache: 'no-store' })).text();
+      const doc = new DOMParser().parseFromString(t, 'text/html');
+      return Array.from(doc.querySelectorAll('input[name="section"]')).map(inp => {
+        const row = inp.closest('tr') || inp.closest('form');
+        const cells = row ? Array.from(row.querySelectorAll('td')).map(td => (td.textContent || '').trim()).filter(x => x && x !== 'Delete') : [];
+        return { section: inp.value, cells };
+      });
+    };
+
+    """
+
+    static let r1ListForwardsJS = r1FormHelpersJS + """
+    try { return JSON.stringify(await list()); } catch (e) { return 'ERR ' + e; }
+    """
+
+    static let r1SetForwardsJS = r1FormHelpersJS + """
+    try {
+      const rules = await list();
+      for (const r of rules) {
+        if (r.cells.some(c => c.startsWith(PREFIX))) await post('section=' + encodeURIComponent(r.section) + '&delete=Delete');
+      }
+      for (const x of RULES) {
+        await post(new URLSearchParams({ rule: x.rule, start: x.start, end: x.end, proto: x.proto, ip: IPLAST, add: 'Add Rule' }).toString());
+      }
+      await post('apply=Apply');
+      return 'OK';
+    } catch (e) { return 'ERR ' + e; }
+    """
+
     func removeNetCheckPorts() async {
         portsStatus = "جاري الحذف..."
         let r = await withSession { await self.runJS(Self.tokenJS + Self.setForwardsJS, args: ["SERVERS": [[String: String]]()]) }

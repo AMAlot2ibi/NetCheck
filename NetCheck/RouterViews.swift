@@ -207,7 +207,12 @@ struct DMZCard: View {
 
 struct PortsCard: View {
     @EnvironmentObject var router: RouterController
-    @AppStorage("psIP") private var psIP = ""
+    @AppStorage("psIP") private var psIPHuawei = ""
+    @AppStorage("psIPR1") private var psIPR1 = "192.168.88."
+
+    /// IP البلايستيشن يختلف حسب الراوتر المتصل
+    private var psIP: String { router.isR1 ? psIPR1 : psIPHuawei }
+    private var psIPBinding: Binding<String> { router.isR1 ? $psIPR1 : $psIPHuawei }
     @AppStorage("selectedGames") private var selectedGamesRaw = ""
 
     private var selectedGames: Set<String> {
@@ -224,15 +229,26 @@ struct PortsCard: View {
     private func execute() {
         hideKeyboard()
         let games = GamePreset.all.filter { selectedGames.contains($0.id) }
-        Task { await router.applyGamePorts(games, ip: psIP) }
+        Task {
+            if router.isR1 { await router.applyR1GamePorts(games, ip: psIP) }
+            else { await router.applyGamePorts(games, ip: psIP) }
+        }
     }
 
     private var upnpOn: Bool { router.upnp["UpnpStatus"] == "1" }
 
     var body: some View {
         GlassCard(title: "بورتات الألعاب", icon: "gamecontroller.fill") {
-            FieldLabel("IP البلايستيشن")
-            GlassField(placeholder: "192.168.8.20", text: $psIP)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: router.isR1 ? "scope" : "network")
+                    Text("تنضاف في: \(router.isR1 ? "NetDuma R1" : router.profile.title)")
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Theme.green)
+                FieldLabel(router.isR1 ? "IP البلايستيشن في شبكة الـ R1" : "IP البلايستيشن")
+                GlassField(placeholder: router.isR1 ? "192.168.88.176" : "192.168.8.20", text: psIPBinding)
+            }
             FieldLabel("اختر الألعاب، بعدين اضغط تنفيذ")
             VStack(spacing: 8) {
                 ForEach(GamePreset.all) { g in
@@ -264,18 +280,29 @@ struct PortsCard: View {
             .buttonStyle(PrimaryGlassButtonStyle())
             .disabled(psIP.isEmpty)
             HStack(spacing: 8) {
-                Button(upnpOn ? "قفل UPnP" : "فعّل UPnP") {
-                    Task { await router.setUPnP(enabled: !upnpOn) }
+                if !router.isR1 {
+                    Button(upnpOn ? "قفل UPnP" : "فعّل UPnP") {
+                        Task { await router.setUPnP(enabled: !upnpOn) }
+                    }
+                    .buttonStyle(SecondaryGlassButtonStyle())
+                }
+                Button("احذف بورتات التطبيق") {
+                    Task {
+                        if router.isR1 { await router.applyR1GamePorts([], ip: psIP) }
+                        else { await router.removeNetCheckPorts() }
+                    }
                 }
                 .buttonStyle(SecondaryGlassButtonStyle())
-                Button("احذف بورتات التطبيق") { Task { await router.removeNetCheckPorts() } }
-                    .buttonStyle(SecondaryGlassButtonStyle())
-                Button { Task { await router.loadPorts() } } label: { Image(systemName: "arrow.clockwise") }
+                Button {
+                    Task { if router.isR1 { await router.loadR1Forwards() } else { await router.loadPorts() } }
+                } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(SecondaryGlassButtonStyle())
                     .accessibilityLabel("اقرأ البورتات من الراوتر")
             }
-            Text("UPnP: \(router.upnp.isEmpty ? "—" : (upnpOn ? "مفعّل" : "مقفل"))")
-                .font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+            if !router.isR1 {
+                Text("UPnP: \(router.upnp.isEmpty ? "—" : (upnpOn ? "مفعّل" : "مقفل"))")
+                    .font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+            }
             if let s = router.portsStatus {
                 Text(s).font(.footnote).foregroundColor(.white)
             }
