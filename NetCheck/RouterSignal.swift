@@ -213,6 +213,13 @@ struct SignalTab: View {
             .flatMap { signalValue($0) }.map { "\(Int($0)) طبقات" }
     }
 
+    private var headerSubtitle: String {
+        var parts: [String] = []
+        if let o = router.operatorName { parts.append(o) }
+        if let t = router.networkTypeEx { parts.append(RouterSignalHelpers.netType(t)) }
+        return parts.joined(separator: " • ")
+    }
+
     private var eci: Int? {
         guard let raw = router.value(["cell_id", "cellid", "cell_id_lte"]) else { return nil }
         return Int(raw) ?? Int(raw, radix: 16)
@@ -220,7 +227,7 @@ struct SignalTab: View {
 
     var body: some View {
         ScreenScroll {
-            ScreenHeader(title: "إشارة الراوتر", subtitle: [router.operatorName, router.networkTypeEx.map(RouterSignalHelpers.netType)].compactMap { $0 }.joined(separator: " • ")) {
+            ScreenHeader(title: "إشارة الراوتر", subtitle: headerSubtitle) {
                 Button("تم", action: close).buttonStyle(SecondaryGlassButtonStyle())
             }
 
@@ -235,75 +242,92 @@ struct SignalTab: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
 
-            GlassCard {
-                SectionTitle(text: "مرساة الجيل الرابع" + (lteEntries.first.map { " · \($0.label)" } ?? ""))
-                MetricRow(metric: .rsrp, raw: router.value(["rsrp", "lte_rsrp"]))
-                MetricRow(metric: .sinr, raw: router.value(["sinr", "lte_sinr"]))
-                MetricRow(metric: .rsrq, raw: router.value(["rsrq", "lte_rsrq"]))
-                MetricRow(metric: .rssi, raw: router.value(["rssi", "lte_rssi"]))
-                MetricRow(metric: .cqi, raw: router.value(["cqi0", "cqi", "lte_cqi", "dl_cqi", "lte_cqi0"]))
-                MetricRow(metric: .mcs, raw: RouterSignalHelpers.mcs(router.value(["dl_mcs", "mcs", "lte_mcs", "dlmcs", "lte_dl_mcs"])))
+            signalCard
 
-                if !router.nrSecCells.isEmpty {
-                    // كل ناقل 5G بقراءاته: N77 الأول، N77 الثاني ...
-                    ForEach(Array(router.nrSecCells.enumerated()), id: \.offset) { i, c in
-                        SectionTitle(text: "قناة الجيل الخامس · \(c.band.uppercased()) \(ordinal(c, i))" + (i == 0 ? (layers.map { " · " + $0 } ?? "") : ""),
-                                     color: Theme.purple)
-                        MetricRow(metric: .rsrp, raw: c.rsrp)
-                        MetricRow(metric: .sinr, raw: c.sinr)
-                        MetricRow(metric: .rsrq, raw: c.rsrq)
-                        MetricRow(metric: .rssi, raw: c.rssi)
-                        if i == 0 {
-                            MetricRow(metric: .cqi, raw: router.value(["nrcqi0", "nrcqi", "nr_cqi"]))
-                            MetricRow(metric: .mcs, raw: RouterSignalHelpers.mcs(router.value(["nrdlmcs", "nr_dl_mcs", "nrmcs"])))
-                            blerRow(router.value(["nrbler", "nr_bler"]))
-                        }
-                        Text("التردد \(c.arfcn)" + (Int(c.arfcn).flatMap { RouterSignalHelpers.mhz(band: c.band, nr: true, channel: $0) }.map { " • " + RouterSignalHelpers.mhzString($0) } ?? "") + " • عرض \(c.bw) • PCI \(c.pci)")
-                            .font(.system(size: 12)).foregroundColor(Theme.secondaryText)
-                            .frame(maxWidth: .infinity)
-                    }
-                } else if hasNR || !nrEntries.isEmpty {
-                    let e = nrEntries.first
-                    SectionTitle(text: "قناة الجيل الخامس" + (e.map { " · " + $0.label.uppercased() } ?? "") + (layers.map { " · " + $0 } ?? ""),
-                                 color: Theme.purple)
-                    nrRows(router.value(["nrrsrp", "nr_rsrp"]), router.value(["nrsinr", "nr_sinr"]), router.value(["nrrsrq", "nr_rsrq"]),
-                           router.value(["nrcqi0", "nrcqi", "nr_cqi", "nrdlcqi", "nr_cqi0"]),
-                           RouterSignalHelpers.mcs(router.value(["nrdlmcs", "nr_dl_mcs", "nrmcs", "nr_mcs"])),
-                           router.value(["nrbler", "nr_bler", "nrdlbler", "nr_dl_bler", "bler"]))
-                    if let e {
-                        Text("التردد \(e.freq) • \(RouterSignalHelpers.mhzText(e)) • عرض \(e.bw)")
-                            .font(.system(size: 12)).foregroundColor(Theme.secondaryText)
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-            }
+            towerCard
 
-            GlassCard {
-                SectionTitle(text: "البرج والخلية المتصل بها")
-                InfoRow(label: "معرف الخلية (Cell ID)", value: router.value(["cell_id", "cellid"]) ?? "—")
-                InfoRow(label: "معرف برج الإرسال (eNB / gNB)", value: eci.map { String($0 / 256) } ?? "—")
-                InfoRow(label: "معرف الخلية الفيزيائي (PCI)", value: router.value(["pci", "lte_pci"]) ?? "—")
-                if let npci = router.value(["nrpci", "nr_pci"]) ?? router.nrSecCells.first?.pci ?? router.value(["scc_pci"]) {
-                    InfoRow(label: "PCI الـ 5G", value: npci)
-                }
-                InfoRow(label: "كود المنطقة (TAC)", value: router.value(["tac", "lac", "lte_tac"]).map(RouterSignalHelpers.decimal) ?? "—")
-                InfoRow(label: "رمز الشبكة والمشغل (PLMN)", value: router.plmnNumeric ?? "—")
-            }
-
-            GlassCard {
-                Button {
-                    UIPasteboard.general.string = reportText()
-                    copied = true
-                } label: {
-                    Label(copied ? "انتسخ ✓ أرسله لي" : "انسخ تقرير الإشارة", systemImage: "doc.on.doc")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(SecondaryGlassButtonStyle())
-                Text("إذا أي قراءة طالعة \"--\"، انسخ التقرير وأرسله لي عشان أربطها.")
-                    .font(.footnote).foregroundColor(Theme.secondaryText)
-            }
+            reportCard
 
             Color.clear.frame(height: 80)
+        }
+    }
+
+    private var signalCard: some View {
+        GlassCard {
+            SectionTitle(text: "مرساة الجيل الرابع" + (lteEntries.first.map { " · \($0.label)" } ?? ""))
+            MetricRow(metric: .rsrp, raw: router.value(["rsrp", "lte_rsrp"]))
+            MetricRow(metric: .sinr, raw: router.value(["sinr", "lte_sinr"]))
+            MetricRow(metric: .rsrq, raw: router.value(["rsrq", "lte_rsrq"]))
+            MetricRow(metric: .rssi, raw: router.value(["rssi", "lte_rssi"]))
+            MetricRow(metric: .cqi, raw: router.value(["cqi0", "cqi", "lte_cqi", "dl_cqi", "lte_cqi0"]))
+            MetricRow(metric: .mcs, raw: RouterSignalHelpers.mcs(router.value(["dl_mcs", "mcs", "lte_mcs", "dlmcs", "lte_dl_mcs"])))
+
+            nrSection
+        }
+    }
+
+    @ViewBuilder
+    private var nrSection: some View {
+        if !router.nrSecCells.isEmpty {
+            // كل ناقل 5G بقراءاته: N77 الأول، N77 الثاني ...
+            ForEach(Array(router.nrSecCells.enumerated()), id: \.offset) { i, c in
+                SectionTitle(text: secTitle(c, i), color: Theme.purple)
+                MetricRow(metric: .rsrp, raw: c.rsrp)
+                MetricRow(metric: .sinr, raw: c.sinr)
+                MetricRow(metric: .rsrq, raw: c.rsrq)
+                MetricRow(metric: .rssi, raw: c.rssi)
+                if i == 0 {
+                    MetricRow(metric: .cqi, raw: router.value(["nrcqi0", "nrcqi", "nr_cqi"]))
+                    MetricRow(metric: .mcs, raw: RouterSignalHelpers.mcs(router.value(["nrdlmcs", "nr_dl_mcs", "nrmcs"])))
+                    blerRow(router.value(["nrbler", "nr_bler"]))
+                }
+                Text(secLine(c))
+                    .font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                    .frame(maxWidth: .infinity)
+            }
+        } else if hasNR || !nrEntries.isEmpty {
+            let e = nrEntries.first
+            SectionTitle(text: "قناة الجيل الخامس" + (e.map { " · " + $0.label.uppercased() } ?? "") + (layers.map { " · " + $0 } ?? ""),
+                         color: Theme.purple)
+            nrRows(router.value(["nrrsrp", "nr_rsrp"]), router.value(["nrsinr", "nr_sinr"]), router.value(["nrrsrq", "nr_rsrq"]),
+                   router.value(["nrcqi0", "nrcqi", "nr_cqi", "nrdlcqi", "nr_cqi0"]),
+                   RouterSignalHelpers.mcs(router.value(["nrdlmcs", "nr_dl_mcs", "nrmcs", "nr_mcs"])),
+                   router.value(["nrbler", "nr_bler", "nrdlbler", "nr_dl_bler", "bler"]))
+            if let e {
+                Text("التردد \(e.freq) • \(RouterSignalHelpers.mhzText(e)) • عرض \(e.bw)")
+                    .font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+            }
+    }
+
+    private var towerCard: some View {
+        GlassCard {
+            SectionTitle(text: "البرج والخلية المتصل بها")
+            InfoRow(label: "معرف الخلية (Cell ID)", value: router.value(["cell_id", "cellid"]) ?? "—")
+            InfoRow(label: "معرف برج الإرسال (eNB / gNB)", value: eci.map { String($0 / 256) } ?? "—")
+            InfoRow(label: "معرف الخلية الفيزيائي (PCI)", value: router.value(["pci", "lte_pci"]) ?? "—")
+            if let npci = router.value(["nrpci", "nr_pci"]) ?? router.nrSecCells.first?.pci ?? router.value(["scc_pci"]) {
+                InfoRow(label: "PCI الـ 5G", value: npci)
+            }
+            InfoRow(label: "كود المنطقة (TAC)", value: router.value(["tac", "lac", "lte_tac"]).map(RouterSignalHelpers.decimal) ?? "—")
+            InfoRow(label: "رمز الشبكة والمشغل (PLMN)", value: router.plmnNumeric ?? "—")
+        }
+    }
+
+    private var reportCard: some View {
+        GlassCard {
+            Button {
+                UIPasteboard.general.string = reportText()
+                copied = true
+            } label: {
+                Label(copied ? "انتسخ ✓ أرسله لي" : "انسخ تقرير الإشارة", systemImage: "doc.on.doc")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SecondaryGlassButtonStyle())
+            Text("إذا أي قراءة طالعة \"--\"، انسخ التقرير وأرسله لي عشان أربطها.")
+                .font(.footnote).foregroundColor(Theme.secondaryText)
         }
     }
 
@@ -316,6 +340,21 @@ struct SignalTab: View {
         func pick(_ word: String) -> String? { c.first { $0.key.lowercased().contains(word) }?.value }
         return ["rsrp": pick("rsrp"), "sinr": pick("sinr"), "rsrq": pick("rsrq"), "cqi": pick("cqi"), "mcs": pick("mcs"), "bler": pick("bler")]
             .compactMapValues { $0 }
+    }
+
+    private func secTitle(_ c: SecCell, _ i: Int) -> String {
+        var t = "قناة الجيل الخامس · " + c.band.uppercased()
+        let o = ordinal(c, i)
+        if !o.isEmpty { t += " " + o }
+        if i == 0, let l = layers { t += " · " + l }
+        return t
+    }
+
+    private func secLine(_ c: SecCell) -> String {
+        var t = "التردد " + c.arfcn
+        if let ch = Int(c.arfcn), let f = RouterSignalHelpers.mhz(band: c.band, nr: true, channel: ch) { t += " • " + RouterSignalHelpers.mhzString(f) }
+        t += " • عرض " + c.bw + " • PCI " + c.pci
+        return t
     }
 
     private func ordinal(_ c: SecCell, _ i: Int) -> String {

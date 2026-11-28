@@ -41,7 +41,8 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build | tee build.log | grep -E "error:|warning: |BUILD" || true
-          test -d build/Build/Products/Release-iphoneos/NetCheck.app
+          grep -q "BUILD SUCCEEDED" build.log
+          test -f build/Build/Products/Release-iphoneos/NetCheck.app/NetCheck
 
       - name: Show Info.plist
         run: plutil -p build/Build/Products/Release-iphoneos/NetCheck.app/Info.plist | grep -A6 -E "UILaunchScreen|UIDeviceFamily|MinimumOS|InterfaceOrientations"
