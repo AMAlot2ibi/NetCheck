@@ -440,6 +440,9 @@ final class SpeedTester: ObservableObject {
 
     func detectOperator(plmn: String?) async {
         if let op = SpeedOperator.from(plmn: plmn) { detectedOperator = op; return }
+        #if STORE
+        return
+        #endif
         guard detectedOperator == nil, let url = URL(string: "https://ipwho.is/"),
               let (data, _) = try? await URLSession.shared.data(from: url),
               let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }

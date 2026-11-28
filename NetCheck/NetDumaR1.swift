@@ -510,6 +510,9 @@ final class R1Controller: ObservableObject {
 
     private func geo(_ ip: String) async -> (Double, Double, String, String, String)? {
         if let c = geoCache[ip] { return c }
+        #if STORE
+        return nil   // نسخة المتجر: بدون خدمات موقع خارجية غير مرخّصة تجاريًا
+        #endif
         guard let url = URL(string: "https://ipwho.is/\(ip)"),
               let r = try? await URLSession.shared.data(from: url),
               let j = try? JSONSerialization.jsonObject(with: r.0) as? [String: Any],

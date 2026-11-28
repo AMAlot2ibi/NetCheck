@@ -1032,6 +1032,9 @@ struct AntennaAlignView: View {
                         .buttonStyle(PrimaryGlassButtonStyle())
                     }
                     legend
+                    Text("بيانات الأبراج من OpenCelliD (opencellid.org) بترخيص CC BY-SA 4.0")
+                        .font(.system(size: 10)).foregroundColor(Theme.secondaryText)
+                        .frame(maxWidth: .infinity)
                 }
 
                 placesCard
