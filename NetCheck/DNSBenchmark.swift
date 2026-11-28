@@ -77,6 +77,9 @@ final class DNSBenchmark: ObservableObject {
     }() {
         didSet { if let d = try? JSONEncoder().encode(custom) { UserDefaults.standard.set(d, forKey: "customDNS") } }
     }
+    @Published var draftName = ""
+    @Published var draftPrimary = ""
+    @Published var draftSecondary = ""
     @Published var customTesting = false
     @Published var customResult: DNSResult?
     @Published var customSecondaryOK: Bool?

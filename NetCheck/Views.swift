@@ -121,7 +121,24 @@ struct GaugeView: View {
     let caption: String
     var maxValue: Double = 1000
 
-    private var fraction: Double { min(max(value, 0) / maxValue, 1) }
+    /// تدريج مثل Speedtest: كل جزء بنفس الزاوية
+    private var marks: [Double] {
+        switch maxValue {
+        case ..<600: return [0, 5, 10, 25, 50, 100, 250, 375, 500]
+        case ..<1100: return [0, 5, 10, 50, 100, 250, 500, 750, 1000]
+        default: return [0, 10, 50, 100, 250, 500, 750, 1000, 1500]
+        }
+    }
+
+    private var fraction: Double {
+        let v = max(0, value), m = marks
+        if v >= m.last! { return 1 }
+        for i in 1..<m.count where v <= m[i] {
+            let seg = 1.0 / Double(m.count - 1)
+            return seg * (Double(i - 1) + (v - m[i - 1]) / (m[i] - m[i - 1]))
+        }
+        return 1
+    }
 
     private func point(_ f: Double, _ r: CGFloat) -> CGPoint {
         let a = (135 + 270 * f) * .pi / 180
@@ -132,45 +149,49 @@ struct GaugeView: View {
         ZStack {
             Circle()
                 .trim(from: 0, to: 0.75)
-                .stroke(Color.white.opacity(0.14), style: StrokeStyle(lineWidth: 16, lineCap: .round))
+                .stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 14, lineCap: .round))
                 .rotationEffect(.degrees(135))
             Circle()
                 .trim(from: 0, to: max(0.001, 0.75 * fraction))
                 .stroke(AngularGradient(colors: [Theme.cyan, Theme.purple], center: .center,
                                         startAngle: .degrees(0), endAngle: .degrees(270)),
-                        style: StrokeStyle(lineWidth: 16, lineCap: .round))
+                        style: StrokeStyle(lineWidth: 14, lineCap: .round))
                 .rotationEffect(.degrees(135))
-                .animation(.easeOut(duration: 0.35), value: fraction)
-            Canvas { ctx, _ in
-                for i in 0...20 {
-                    let f = Double(i) / 20
-                    var p = Path()
-                    p.move(to: point(f, i % 5 == 0 ? 96 : 100))
-                    p.addLine(to: point(f, 104))
-                    ctx.stroke(p, with: .color(.white.opacity(i % 5 == 0 ? 0.6 : 0.3)), lineWidth: i % 5 == 0 ? 2 : 1)
-                }
-            }
-            .frame(width: 240, height: 240)
             ZStack {
-                ForEach(0...4, id: \.self) { i in
-                    Text("\(Int(maxValue * Double(i) / 4))")
+                ForEach(Array(marks.enumerated()), id: \.offset) { i, m in
+                    Text("\(Int(m))")
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundColor(Theme.secondaryText)
-                        .position(point(Double(i) / 4, 80))
+                        .foregroundColor(fraction * Double(marks.count - 1) >= Double(i) - 0.01 ? .white : Theme.secondaryText)
+                        .position(point(Double(i) / Double(marks.count - 1), 84))
                 }
             }
             .frame(width: 240, height: 240)
-            VStack(spacing: 4) {
+            // الإبرة
+            Canvas { ctx, _ in
+                let tip = point(fraction, 96)
+                let a = (135 + 270 * fraction) * .pi / 180
+                let side = CGFloat(a + .pi / 2)
+                let base1 = CGPoint(x: 120 + 6 * cos(side), y: 120 + 6 * sin(side))
+                let base2 = CGPoint(x: 120 - 6 * cos(side), y: 120 - 6 * sin(side))
+                var p = Path()
+                p.move(to: base1); p.addLine(to: tip); p.addLine(to: base2); p.closeSubpath()
+                ctx.fill(p, with: .linearGradient(Gradient(colors: [Color.white.opacity(0.1), .white]),
+                                                  startPoint: CGPoint(x: 120, y: 120), endPoint: tip))
+                ctx.fill(Path(ellipseIn: CGRect(x: 111, y: 111, width: 18, height: 18)), with: .color(.white))
+                ctx.fill(Path(ellipseIn: CGRect(x: 115, y: 115, width: 10, height: 10)), with: .color(Theme.base))
+            }
+            .frame(width: 240, height: 240)
+            .animation(.linear(duration: 0.1), value: fraction)
+            VStack(spacing: 2) {
                 Text(String(format: value >= 100 ? "%.1f" : "%.2f", value))
-                    .font(.system(size: 50, weight: .bold, design: .rounded))
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundColor(.white)
-                    .numericTransition()
-                Text(caption).font(.system(size: 14)).foregroundColor(Theme.secondaryText)
+                Text(caption).font(.system(size: 12)).foregroundColor(Theme.secondaryText)
             }
-            .offset(y: 6)
+            .offset(y: 92)
         }
-        .frame(width: 240, height: 240)
+        .frame(width: 240, height: 266)
         .environment(\.layoutDirection, .leftToRight)
     }
 }
@@ -595,6 +616,7 @@ struct DNSView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScreenScroll {
             ScreenHeader(title: "أفضل DNS", subtitle: "\(DNSCatalog.resolvers.count) شركة عالمية + الراوتر")
 
@@ -659,7 +681,13 @@ struct DNSView: View {
             if !bench.results.isEmpty {
                 LazyVGrid(columns: twoColumns(hSize == .regular, minimum: 300), spacing: 10) {
                     ForEach(Array(bench.results.enumerated()), id: \.element.id) { index, r in
-                        DNSRow(rank: index + 1, result: r, maxMs: maxMs)
+                        DNSRow(rank: index + 1, result: r, maxMs: maxMs, onManual: r.resolver.isRouter ? nil : {
+                            bench.draftName = r.resolver.name
+                            bench.draftPrimary = r.resolver.primary
+                            bench.draftSecondary = r.resolver.secondary == "—" ? "" : r.resolver.secondary
+                            withAnimation { proxy.scrollTo("customDNS", anchor: .top) }
+                            Task { await bench.testCustom(name: bench.draftName, primary: bench.draftPrimary, secondary: bench.draftSecondary) }
+                        })
                             .contextMenu {
                                 Button("ثبّته في الراوتر") { sendToRouter(r.resolver) }
                                 if !r.resolver.isRouter {
@@ -673,6 +701,7 @@ struct DNSView: View {
             }
 
             CustomDNSCard(apply: sendToRouter)
+                .id("customDNS")
 
             CurrentDNSCard()
 
@@ -688,6 +717,7 @@ struct DNSView: View {
                 .foregroundColor(Theme.secondaryText)
             }
         }
+        }
     }
 }
 
@@ -695,6 +725,7 @@ struct DNSRow: View {
     let rank: Int
     let result: DNSResult
     let maxMs: Double
+    var onManual: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -721,6 +752,16 @@ struct DNSRow: View {
                     }
                 } else {
                     Text("ما رد").font(.system(size: 14)).foregroundColor(.red)
+                }
+                if let onManual {
+                    Button(action: onManual) {
+                        Label("يدوي", systemImage: "arrow.down.circle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(Theme.cyan)
+                            .padding(.horizontal, 8).padding(.vertical, 5)
+                            .background(Capsule().fill(Theme.cyan.opacity(0.15)))
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             if let ms = result.medianMs {
@@ -1369,9 +1410,6 @@ struct CustomDNSCard: View {
     @EnvironmentObject var bench: DNSBenchmark
     @EnvironmentObject var router: RouterController
     let apply: (DNSResolver) -> Void
-    @State private var name = ""
-    @State private var primary = ""
-    @State private var secondary = ""
     @State private var error: String?
 
     private var rank: Int? {
@@ -1382,24 +1420,24 @@ struct CustomDNSCard: View {
     var body: some View {
         GlassCard(title: "أضف DNS يدوي", icon: "plus.circle") {
             FieldLabel("الاسم (اختياري)")
-            GlassField(placeholder: "مثلًا: DNS ألعاب", text: $name, keyboard: .default)
+            GlassField(placeholder: "مثلًا: DNS ألعاب", text: $bench.draftName, keyboard: .default)
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
                     FieldLabel("الأساسي")
-                    GlassField(placeholder: "1.1.1.1", text: $primary)
+                    GlassField(placeholder: "1.1.1.1", text: $bench.draftPrimary)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     FieldLabel("الثانوي")
-                    GlassField(placeholder: "1.0.0.1", text: $secondary)
+                    GlassField(placeholder: "1.0.0.1", text: $bench.draftSecondary)
                 }
             }
             Button {
                 hideKeyboard()
-                let p = primary.trimmingCharacters(in: .whitespaces), s2 = secondary.trimmingCharacters(in: .whitespaces)
+                let p = bench.draftPrimary.trimmingCharacters(in: .whitespaces), s2 = bench.draftSecondary.trimmingCharacters(in: .whitespaces)
                 guard DNSBenchmark.validIP(p) else { error = "اكتب عنوان أساسي صحيح مثل 1.1.1.1"; return }
                 guard s2.isEmpty || DNSBenchmark.validIP(s2) else { error = "العنوان الثانوي غلط"; return }
                 error = nil
-                Task { await bench.testCustom(name: name, primary: p, secondary: s2) }
+                Task { await bench.testCustom(name: bench.draftName, primary: p, secondary: s2) }
             } label: {
                 HStack(spacing: 6) {
                     if bench.customTesting { ProgressView().tint(Theme.base) }
@@ -1447,7 +1485,7 @@ struct CustomDNSCard: View {
                                 .environment(\.layoutDirection, .leftToRight)
                         }
                         Spacer()
-                        Button { name = c.name; primary = c.primary; secondary = c.secondary == "—" ? "" : c.secondary } label: {
+                        Button { bench.draftName = c.name; bench.draftPrimary = c.primary; bench.draftSecondary = c.secondary == "—" ? "" : c.secondary } label: {
                             Image(systemName: "arrow.clockwise").foregroundColor(Theme.cyan)
                         }.buttonStyle(.plain)
                         Button { apply(c) } label: { Image(systemName: "square.and.arrow.down").foregroundColor(Theme.green) }

@@ -640,18 +640,20 @@ final class SpeedTester: ObservableObject {
         var lastBytes: Int64 = 0
         var lastT = t0
         var samples: [Double] = []
-        var smooth = 0.0
+        var window: [(Double, Int64)] = [(t0, 0)]
 
         while CFAbsoluteTimeGetCurrent() - t0 < duration {
-            try await Task.sleep(nanoseconds: 250_000_000)
+            try await Task.sleep(nanoseconds: 100_000_000)
             let now = CFAbsoluteTimeGetCurrent()
             let b = counter.bytes
-            let mbps = Double(b - lastBytes) * 8 / (now - lastT) / 1_000_000
-            samples.append(mbps)
-            smooth = smooth == 0 ? mbps : smooth * 0.7 + mbps * 0.3
-            liveMbps = smooth
+            samples.append(Double(b - lastBytes) * 8 / (now - lastT) / 1_000_000)
             lastBytes = b
             lastT = now
+            // السرعة المباشرة: آخر نص ثانية (بدون تنعيم بطيء)
+            window.append((now, b))
+            while window.count > 2, now - window[0].0 > 0.5 { window.removeFirst() }
+            let dt = now - window[0].0
+            if dt > 0 { liveMbps = Double(b - window[0].1) * 8 / dt / 1_000_000 }
         }
         counter.active = false
         counter.restart = nil

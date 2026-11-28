@@ -14,13 +14,31 @@ enum LatencyTarget: String, CaseIterable, Identifiable {
         case .google: return "Google"
         }
     }
-    var host: String {
+    /// كذا عنوان لكل سيرفر: نستخدم أول واحد يرد
+    var hosts: [String] {
         switch self {
-        case .cloudflare: return "speed.cloudflare.com"
-        case .awsBahrain: return "ec2.me-south-1.amazonaws.com"
-        case .awsUAE: return "ec2.me-central-1.amazonaws.com"
-        case .google: return "dns.google"
+        case .cloudflare: return ["speed.cloudflare.com", "one.one.one.one"]
+        case .awsBahrain: return ["dynamodb.me-south-1.amazonaws.com", "s3.me-south-1.amazonaws.com",
+                                  "sts.me-south-1.amazonaws.com", "ec2.me-south-1.amazonaws.com"]
+        case .awsUAE: return ["dynamodb.me-central-1.amazonaws.com", "s3.me-central-1.amazonaws.com",
+                              "sts.me-central-1.amazonaws.com", "ec2.me-central-1.amazonaws.com"]
+        case .google: return ["dns.google", "www.google.com"]
         }
+    }
+    var host: String { hosts[0] }
+
+    @MainActor private static var working: [String: String] = [:]
+
+    /// أول عنوان يرد (ونحفظه عشان المرات الجاية)
+    @MainActor func resolveHost() async -> String? {
+        if let h = Self.working[rawValue], await TCPPing.once(host: h, port: 443, timeout: 2) != nil { return h }
+        for h in hosts {
+            if await TCPPing.once(host: h, port: 443, timeout: 2) != nil {
+                Self.working[rawValue] = h
+                return h
+            }
+        }
+        return nil
     }
 }
 
@@ -192,6 +210,8 @@ final class PingMonitorModel: ObservableObject {
     @Published var running = false
     @Published var samples: [Double?] = []
     @Published var elapsed = 0
+    @Published var error: String?
+    @Published var usedHost: String?
     @AppStorage("monitorTarget") var targetRaw = LatencyTarget.awsBahrain.rawValue
     @AppStorage("monitorMinutes") var minutes = 5
     private var task: Task<Void, Never>?
@@ -214,8 +234,12 @@ final class PingMonitorModel: ObservableObject {
         defer { running = false }
         samples = []
         elapsed = 0
-        let host = target.host
-        _ = await TCPPing.once(host: host, port: 443)
+        error = nil
+        guard let host = await target.resolveHost() else {
+            error = "⚠️ \(target.title) ما رد على أي عنوان من شبكتك. جرب سيرفر ثاني."
+            return
+        }
+        usedHost = host
         let total = minutes * 60
         while elapsed < total && !Task.isCancelled {
             let t0 = Date()
@@ -258,6 +282,11 @@ struct PingMonitorCard: View {
             if !model.ok.isEmpty {
                 Sparkline(values: Array(model.ok.suffix(120)))
                     .frame(height: 60)
+                    .environment(\.layoutDirection, .leftToRight)
+            }
+            if let e = model.error { Text(e).font(.footnote).foregroundColor(Theme.orange) }
+            if let h = model.usedHost, model.running || !model.samples.isEmpty {
+                Text("يقيس على \(h)").font(.system(size: 11)).foregroundColor(Theme.secondaryText)
                     .environment(\.layoutDirection, .leftToRight)
             }
             Button(model.running ? "إيقاف" : "ابدأ المراقبة") { model.toggle() }
@@ -580,6 +609,13 @@ final class BandGameTestModel: ObservableObject {
         results = []
         if router.lockLTE == nil { await router.loadLockFreq() }
         original = (router.lockLTE, router.lockNR)
+        step = "أدور عنوان يرد لـ \(target.title)..."
+        guard let host = await target.resolveHost() else {
+            step = ""
+            router.lockStatus = "⚠️ \(target.title) ما يرد من شبكتك، اختر سيرفر ثاني."
+            running = false
+            return
+        }
         let allLTE = router.supportedLTEBands.isEmpty ? RouterBands.common : router.supportedLTEBands
         for (n, c) in combos.enumerated() {
             if Task.isCancelled { break }
@@ -591,7 +627,7 @@ final class BandGameTestModel: ObservableObject {
             }
             step = "(\(n + 1)/\(combos.count)) أنتظر الاتصال يرجع..."
             try? await Task.sleep(nanoseconds: 4_000_000_000)
-            guard await wait(host: target.host, seconds: 40) else {
+            guard await wait(host: host, seconds: 40) else {
                 results.append(ComboResult(combo: c, avg: nil, jitter: nil, loss: 100))
                 continue
             }
@@ -599,7 +635,7 @@ final class BandGameTestModel: ObservableObject {
             var s: [Double?] = []
             for _ in 0..<50 {
                 if Task.isCancelled { break }
-                s.append(await TCPPing.once(host: target.host, port: 443, timeout: 2))
+                s.append(await TCPPing.once(host: host, port: 443, timeout: 2))
                 try? await Task.sleep(nanoseconds: 400_000_000)
             }
             let ok = s.compactMap { $0 }
