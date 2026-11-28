@@ -5,6 +5,7 @@ import UIKit
 
 struct RouterCredentialsCard: View {
     @EnvironmentObject var router: RouterController
+    @EnvironmentObject var net: NetworkStatus
     @AppStorage("routerIP") private var routerIP = "192.168.8.1"
     @AppStorage("routerUser") private var routerUser = "admin"
     @State private var password = ""
@@ -27,6 +28,34 @@ struct RouterCredentialsCard: View {
             }
             .foregroundColor(.white)
 
+            HStack(spacing: 10) {
+                Image(systemName: router.detected == nil ? "magnifyingglass" : "checkmark.seal.fill")
+                    .foregroundColor(router.detected == nil ? Theme.secondaryText : Theme.green)
+                VStack(alignment: .leading, spacing: 2) {
+                    if let d = router.detected {
+                        Text(d.name).font(.system(size: 15, weight: .bold)).foregroundColor(.white)
+                        Text("\(d.kindTitle) • \(d.ip)").font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                            .environment(\.layoutDirection, .leftToRight)
+                    } else {
+                        Text(router.detecting ? "أدور الراوتر على شبكتك..." : "ما تعرّفت على الراوتر")
+                            .font(.system(size: 14, weight: .semibold)).foregroundColor(.white)
+                        Text("لازم تكون على واي فاي الراوتر").font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                    }
+                }
+                Spacer()
+                Button {
+                    Task { await router.autoDetect(gateway: net.gatewayGuess); password = "" }
+                } label: {
+                    if router.detecting { ProgressView().tint(.white) } else { Image(systemName: "arrow.clockwise") }
+                }
+                .buttonStyle(SecondaryGlassButtonStyle())
+                .disabled(router.detecting)
+                .accessibilityLabel("تعرّف على الراوتر")
+            }
+            .padding(12)
+            .glass(cornerRadius: 16)
+            .task { if router.detected == nil { await router.autoDetect(gateway: net.gatewayGuess) } }
+
             HStack(spacing: 8) {
                 ForEach(RouterController.RouterProfile.allCases) { p in
                     Button {
@@ -36,7 +65,8 @@ struct RouterCredentialsCard: View {
                         message = router.hasSavedPassword || p == .netdumaR1 ? nil : "اكتب باسورد \(p.title) واضغط اتصال."
                     } label: {
                         Text(p.title)
-                            .font(.system(size: 14, weight: router.profile == p ? .bold : .regular))
+                            .font(.system(size: 13, weight: router.profile == p ? .bold : .regular))
+                            .lineLimit(1).minimumScaleFactor(0.7)
                             .foregroundColor(.white)
                             .frame(maxWidth: .infinity, minHeight: 40)
                             .glassCapsule(highlighted: router.profile == p)
@@ -55,7 +85,7 @@ struct RouterCredentialsCard: View {
                     GlassField(placeholder: "admin", text: $routerUser, keyboard: .asciiCapable)
                 }
             }
-            FieldLabel(router.profile == .netdumaR1 ? "الباسورد (اتركه فاضي إذا الـ R1 ما يطلب)" : "الباسورد")
+            FieldLabel(router.profile == .netdumaR1 ? "الباسورد (اتركه فاضي إذا الـ R1 ما يطلب)" : (router.profile == .fiber ? "باسورد صفحة المودم (مكتوب غالبًا تحت المودم)" : "الباسورد"))
             GlassSecureField(placeholder: router.hasSavedPassword ? "•••••• محفوظ" : "باسورد صفحة الراوتر", text: $password)
 
             HStack(spacing: 8) {

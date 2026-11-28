@@ -12,6 +12,8 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         didSet { UserDefaults.standard.set(selectedTab, forKey: "lastTab") }
     }
     @Published var connected = false
+    @Published var detected: DetectedRouter?
+    @Published var detecting = false
     @Published var connectStep: String?
     @Published var loginError: String?
     @Published var status: String?
@@ -167,13 +169,14 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
     @Published var hasSavedPassword = Keychain.get("routerPassword") != nil
 
     enum RouterProfile: String, CaseIterable, Identifiable {
-        case huawei, netdumaR1, netdumaR23
+        case huawei, netdumaR1, netdumaR23, fiber
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .huawei: return "هواوي"
+            case .huawei: return "هواوي 5G"
             case .netdumaR1: return "NetDuma R1"
             case .netdumaR23: return "R2/R3"
+            case .fiber: return "ألياف/أخرى"
             }
         }
         var defaultIP: String {
@@ -181,6 +184,7 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
             case .huawei: return "192.168.8.1"
             case .netdumaR1: return "192.168.88.1"
             case .netdumaR23: return "192.168.77.1"
+            case .fiber: return "192.168.100.1"
             }
         }
         var defaultUser: String {
@@ -188,6 +192,7 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
             case .huawei: return "admin"
             case .netdumaR1: return "Netduma R1"
             case .netdumaR23: return "admin"
+            case .fiber: return ""
             }
         }
     }
@@ -225,9 +230,51 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
             connected = pageIsRouter()
             return connected
         }
+        if profile == .fiber || profile == .netdumaR23 {
+            await ensurePageLoaded()
+            if let pw = Keychain.get("routerPassword"), !pw.isEmpty {
+                connectStep = "أعبّي الباسورد..."
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                _ = await runJS(Self.autoLoginJS, args: ["U": routerUser, "P": pw])
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+            }
+            connected = pageIsRouter()
+            return connected
+        }
         connected = await ensureLoggedIn()
         return connected
     }
+
+    // MARK: التعرف التلقائي على الراوتر
+
+    enum RouterKind: String { case cpe, hilink, netduma, fiber, unknown }
+
+    struct DetectedRouter: Equatable {
+        var ip: String
+        var kind: RouterKind
+        var name: String
+        var kindTitle: String {
+            switch kind {
+            case .cpe: return "راوتر 5G/4G"
+            case .hilink: return "راوتر هواوي"
+            case .netduma: return "NetDuma"
+            case .fiber: return "مودم ألياف"
+            case .unknown: return "راوتر"
+            }
+        }
+    }
+
+    /// يحدد وش المزايا اللي تشتغل مع الراوتر الحالي
+    var kind: RouterKind {
+        if let d = detected, d.ip == routerIP { return d.kind }
+        switch profile {
+        case .huawei: return .cpe
+        case .netdumaR1, .netdumaR23: return .netduma
+        case .fiber: return .fiber
+        }
+    }
+    var supportsCellular: Bool { kind == .cpe }
+    var supportsHiLink: Bool { kind == .cpe || kind == .hilink }
 
     var routerIP: String {
         let v = UserDefaults.standard.string(forKey: "routerIP") ?? ""

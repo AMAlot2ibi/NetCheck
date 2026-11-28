@@ -413,8 +413,8 @@ struct PlayStationView: View {
             ScreenHeader(title: "بلايستيشن", subtitle: "البورتات و NAT و MTU")
             LazyVGrid(columns: twoColumns(hSize == .regular), alignment: .leading, spacing: 16) {
                 PS5StabilityCard(ps: ps)
-                PS5StaticIPCard(model: ps)
-                BandGameTestCard()
+                if router.supportsHiLink { PS5StaticIPCard(model: ps) }
+                if router.supportsCellular { BandGameTestCard() }
                 devicesCard
                 if !model.verdict.isEmpty { verdictCard }
                 if model.publicIP != nil || model.routerExternalIP != nil { ipCard }
@@ -626,6 +626,11 @@ struct DNSView: View {
 
     /// يثبت الـ DNS في الراوتر مباشرة (يسجل دخول تلقائي بالباسورد المحفوظ)
     private func sendToRouter(_ r: DNSResolver) {
+        guard router.supportsHiLink else {
+            UIPasteboard.general.string = r.isRouter ? "" : "\(r.primary)\n\(r.secondary == "—" ? "" : r.secondary)"
+            router.status = "نسخت لك العناوين. ثبّتها من صفحة \(router.detected?.name ?? "الراوتر") (تبويب الراوتر ← صفحة الراوتر) في إعدادات DNS/LAN."
+            return
+        }
         if r.isRouter {
             Task { await router.setAutoDNS() }
             return
@@ -723,9 +728,10 @@ struct DNSView: View {
             CustomDNSCard(apply: sendToRouter)
                 .id("customDNS")
 
-            CurrentDNSCard()
-
-            DMZCard()
+            if router.supportsHiLink {
+                CurrentDNSCard()
+                DMZCard()
+            }
 
             GlassCard(title: "كيف أغيّر الـ DNS؟", icon: "questionmark.circle") {
                 VStack(alignment: .leading, spacing: 8) {
@@ -910,7 +916,14 @@ struct RouterView: View {
 
             RouterCredentialsCard()
 
-            if store.unlocked {
+            if !router.supportsHiLink && router.kind != .netduma {
+                GlassCard(title: "التحكم في \(router.detected?.name ?? "الراوتر")", icon: "info.circle") {
+                    Text("التحكم المباشر (DNS والبورتات والإشارة) متاح الحين لراوترات هواوي و ZOWEE و NetDuma. مع هالجهاز تقدر تفتح صفحته من تحت والتطبيق يعبّي الباسورد المحفوظ، وكل أدوات الفحص والسرعة والـ DNS تشتغل عادي. دعم مودمات الألياف بالتفصيل يجي بالتحديثات.")
+                        .font(.footnote).foregroundColor(Theme.secondaryText)
+                }
+            }
+
+            if store.unlocked && router.supportsHiLink {
             GlassCard {
                 Button {
                     withAnimation(.easeInOut(duration: 0.25)) { showDNS.toggle() }
@@ -965,6 +978,7 @@ struct RouterView: View {
 
             }
 
+            if router.supportsCellular {
             Button { showSignal = true } label: {
                 HStack {
                     Image(systemName: "antenna.radiowaves.left.and.right").foregroundColor(Theme.cyan)
@@ -982,6 +996,7 @@ struct RouterView: View {
                 .glass(cornerRadius: 24)
             }
             .buttonStyle(.plain)
+            }
 
             if !store.unlocked {
                 PaywallView().frame(maxWidth: .infinity).glass(cornerRadius: 24)
@@ -996,6 +1011,7 @@ struct RouterView: View {
             }
 
                         if store.unlocked {
+                        if router.supportsHiLink {
                         Button { showWiFi = true } label: {
                             HStack {
                                 Image(systemName: "wifi").foregroundColor(Theme.cyan)
@@ -1012,6 +1028,8 @@ struct RouterView: View {
                         }
                         .buttonStyle(.plain)
 
+                        }
+                        if router.supportsCellular {
                         Button { showAlign = true } label: {
                             HStack {
                                 Image(systemName: "location.north.line.fill").foregroundColor(Theme.cyan)
@@ -1028,6 +1046,7 @@ struct RouterView: View {
                         }
                         .buttonStyle(.plain)
 
+                        }
                         Button { showWeb = true } label: {
                             HStack {
                                 Image(systemName: "safari").foregroundColor(Theme.cyan)
