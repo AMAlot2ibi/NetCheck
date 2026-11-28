@@ -221,6 +221,11 @@ struct SpeedView: View {
             Text("للألعاب: بنق أقل من 40ms وتذبذب أقل من 10ms ممتاز.")
                 .font(.footnote)
                 .foregroundColor(Theme.secondaryText)
+
+            LazyVGrid(columns: twoColumns(hSize == .regular), alignment: .leading, spacing: 16) {
+                BufferbloatCard()
+                PingMonitorCard()
+            }
         }
         .task { await tester.detectOperator(plmn: router.plmnNumeric) }
         .onChange(of: router.plmnNumeric) { p in Task { await tester.detectOperator(plmn: p) } }
@@ -323,6 +328,7 @@ struct PlayStationView: View {
     @EnvironmentObject var mtu: MTUTester
     @Environment(\.horizontalSizeClass) private var hSize
     @AppStorage("psIP") private var psIP = ""
+    @StateObject private var ps = PS5Model()
     @AppStorage("routerIP") private var routerIP = "192.168.8.1"
 
     private var gateway: String { routerIP.isEmpty ? net.gatewayGuess : routerIP }
@@ -331,6 +337,9 @@ struct PlayStationView: View {
         ScreenScroll {
             ScreenHeader(title: "بلايستيشن", subtitle: "البورتات و NAT و MTU")
             LazyVGrid(columns: twoColumns(hSize == .regular), alignment: .leading, spacing: 16) {
+                PS5StabilityCard(ps: ps)
+                PS5StaticIPCard(model: ps)
+                BandGameTestCard()
                 devicesCard
                 if !model.verdict.isEmpty { verdictCard }
                 if model.publicIP != nil || model.routerExternalIP != nil { ipCard }
@@ -341,6 +350,7 @@ struct PlayStationView: View {
                 officialCard
             }
         }
+        .task { if router.connected && ps.info == nil { await ps.load(router: router) } }
     }
 
     private var devicesCard: some View {
@@ -710,6 +720,7 @@ struct RouterView: View {
     @State private var showCell = false
     @State private var showAlign = false
     @State private var showSignal = false
+    @State private var showWiFi = false
 
     private var ip: String { routerIP.isEmpty ? "192.168.8.1" : routerIP }
 
@@ -877,6 +888,22 @@ struct RouterView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+                        Button { showWiFi = true } label: {
+                            HStack {
+                                Image(systemName: "wifi").foregroundColor(Theme.cyan)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("الواي فاي").font(.system(size: 16, weight: .semibold))
+                                    Text("الشبكات، دمج 2.4/5GHz، الأجهزة وقوتها").font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.left")
+                            }
+                            .foregroundColor(.white)
+                            .padding(16)
+                            .glass(cornerRadius: 24)
+                        }
+                        .buttonStyle(.plain)
+
                         Button { showAlign = true } label: {
                             HStack {
                                 Image(systemName: "location.north.line.fill").foregroundColor(Theme.cyan)
@@ -917,6 +944,9 @@ struct RouterView: View {
                     .frame(maxWidth: .infinity)
                 }
             }
+        }
+        .sheet(isPresented: $showWiFi) {
+            WiFiView().environmentObject(router)
         }
         .fullScreenCover(isPresented: $showSignal) {
             RouterSignalView()
