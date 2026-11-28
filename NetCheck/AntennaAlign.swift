@@ -95,12 +95,12 @@ enum SignalScore {
         default: return nil
         }
     }
-    /// 0...1 — الـ 5G 70% والـ 4G 30%
+    /// 0...1 — الـ 5G 90% والـ 4G 10%
     static func score(_ s: [String: String]) -> Double? {
         let lte = part(rsrp: s["rsrp"], sinr: s["sinr"])
         let nr = part(rsrp: s["nrrsrp"], sinr: s["nrsinr"])
         switch (nr, lte) {
-        case let (x?, y?): return x * 0.7 + y * 0.3
+        case let (x?, y?): return x * 0.9 + y * 0.1
         case let (x?, nil): return x
         case let (nil, y?): return y
         default: return nil
@@ -1034,7 +1034,7 @@ struct AntennaAlignView: View {
                 Text("قمة يمين ويسار \(Int(p0 * 100))% • قمة فوق وتحت \(Int(p1 * 100))%")
                     .font(.footnote).foregroundColor(Theme.mint).frame(maxWidth: .infinity)
             }
-            Text("التقييم: 5G بوزن 70% و4G بوزن 30%، من RSRP وSINR. فيه صوت واهتزاز مع كل قمة جديدة.")
+            Text("التقييم: 5G بوزن 90% و4G بوزن 10%، من RSRP وSINR. فيه صوت واهتزاز مع كل قمة جديدة.")
                 .font(.footnote).foregroundColor(Theme.secondaryText)
             Button("صفّر قمة هالمرحلة") { model.resetPeak() }
                 .buttonStyle(SecondaryGlassButtonStyle())
