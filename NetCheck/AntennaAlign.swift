@@ -260,6 +260,83 @@ enum OpenCellID {
     }
 }
 
+// MARK: - المواقع المحفوظة
+
+struct SavedPlace: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name: String
+    var lat: Double
+    var lon: Double
+    var coord: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: lat, longitude: lon) }
+    var text: String { String(format: "%.6f, %.6f", lat, lon) }
+}
+
+final class PlacesStore: ObservableObject {
+    @Published var places: [SavedPlace] = [] { didSet { save() } }
+    private let key = "savedPlaces"
+
+    init() {
+        if let d = UserDefaults.standard.data(forKey: key), let p = try? JSONDecoder().decode([SavedPlace].self, from: d) { places = p }
+    }
+    private func save() {
+        if let d = try? JSONEncoder().encode(places) { UserDefaults.standard.set(d, forKey: key) }
+    }
+    func add(_ name: String, _ c: CLLocationCoordinate2D) {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        places.insert(SavedPlace(name: n.isEmpty ? "موقع \(places.count + 1)" : n, lat: c.latitude, lon: c.longitude), at: 0)
+    }
+    func remove(_ p: SavedPlace) { places.removeAll { $0.id == p.id } }
+}
+
+enum CoordParser {
+    static func valid(_ a: Double, _ b: Double) -> CLLocationCoordinate2D? {
+        (-90...90).contains(a) && (-180...180).contains(b) && !(a == 0 && b == 0) ? CLLocationCoordinate2D(latitude: a, longitude: b) : nil
+    }
+
+    private static func first(_ pattern: String, _ t: String) -> [String]? {
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        let ns = t as NSString
+        guard let m = re.firstMatch(in: t, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        return (1..<m.numberOfRanges).map { m.range(at: $0).location == NSNotFound ? "" : ns.substring(with: m.range(at: $0)) }
+    }
+
+    /// يفهم: 24.7136, 46.6753 — 24°42'49.0"N 46°40'31.1"E — روابط جوجل ماب
+    static func parse(_ raw: String) -> CLLocationCoordinate2D? {
+        var t = raw.removingPercentEncoding ?? raw
+        let arabic = ["٠": "0", "١": "1", "٢": "2", "٣": "3", "٤": "4", "٥": "5", "٦": "6", "٧": "7", "٨": "8", "٩": "9", "،": ",", "٫": "."]
+        for (k, v) in arabic { t = t.replacingOccurrences(of: k, with: v) }
+        // DMS
+        if let g = first(#"(\d{1,2})[°º]\s*(\d{1,2})['′]\s*([\d.]+)?["″]?\s*([NS])[\s,]*(\d{1,3})[°º]\s*(\d{1,2})['′]\s*([\d.]+)?["″]?\s*([EW])"#, t) {
+            func dms(_ d: String, _ m: String, _ s: String) -> Double { (Double(d) ?? 0) + (Double(m) ?? 0) / 60 + (Double(s) ?? 0) / 3600 }
+            var a = dms(g[0], g[1], g[2]), b = dms(g[4], g[5], g[6])
+            if g[3].uppercased() == "S" { a = -a }
+            if g[7].uppercased() == "W" { b = -b }
+            return valid(a, b)
+        }
+        // !3d24.7!4d46.6 (مكان الدبوس في روابط جوجل)
+        if let g = first(#"!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)"#, t), let a = Double(g[0]), let b = Double(g[1]) { return valid(a, b) }
+        // q= / ll= / query= / @
+        if let g = first(#"(?:[?&](?:q|ll|query|center|daddr|destination)=|@)(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)"#, t),
+           let a = Double(g[0]), let b = Double(g[1]) { return valid(a, b) }
+        // أي رقمين عشريين
+        if let g = first(#"(-?\d{1,2}\.\d+)\s*[,\s]\s*(-?\d{1,3}\.\d+)"#, t), let a = Double(g[0]), let b = Double(g[1]) { return valid(a, b) }
+        return nil
+    }
+
+    /// للروابط المختصرة (maps.app.goo.gl): نفتح الرابط ونقرأ الرابط النهائي
+    static func resolve(_ raw: String) async -> CLLocationCoordinate2D? {
+        if let c = parse(raw) { return c }
+        guard let r = raw.range(of: #"https?://\S+"#, options: .regularExpression), let url = URL(string: String(raw[r])) else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 10
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req) else { return nil }
+        if let final = resp.url?.absoluteString, let c = parse(final) { return c }
+        if let html = String(data: data.prefix(300_000), encoding: .utf8), let c = parse(html) { return c }
+        return nil
+    }
+}
+
 // MARK: - نموذج التوجيه
 
 @MainActor
@@ -489,6 +566,10 @@ struct AlignRadar: View {
 
 // MARK: - خريطة الأبراج
 
+final class PlaceAnnotation: MKPointAnnotation {
+    var temp = false
+}
+
 final class TowerAnnotation: MKPointAnnotation {
     var towerID = ""
     var tint: UIColor = .gray
@@ -505,6 +586,10 @@ struct TowerMapView: UIViewRepresentable {
     let aimedID: String?
     let radiusKm: Double
     var satellite = false
+    var places: [SavedPlace] = []
+    var marker: CLLocationCoordinate2D? = nil
+    var focus: CLLocationCoordinate2D? = nil
+    var focusToken = 0
     var onLongPress: (CLLocationCoordinate2D) -> Void = { _ in }
     var onCenter: (CLLocationCoordinate2D) -> Void = { _ in }
 
@@ -512,6 +597,8 @@ struct TowerMapView: UIViewRepresentable {
         var onLongPress: (CLLocationCoordinate2D) -> Void = { _ in }
         var onCenter: (CLLocationCoordinate2D) -> Void = { _ in }
         var lastSatellite: Bool?
+        var placesSig = ""
+        var lastFocus = 0
 
         @objc func longPress(_ g: UILongPressGestureRecognizer) {
             guard g.state == .began, let map = g.view as? MKMapView else { return }
@@ -555,6 +642,16 @@ struct TowerMapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if let p = annotation as? PlaceAnnotation {
+                let v = mapView.dequeueReusableAnnotationView(withIdentifier: "place") as? MKMarkerAnnotationView
+                    ?? MKMarkerAnnotationView(annotation: p, reuseIdentifier: "place")
+                v.annotation = p
+                v.canShowCallout = true
+                v.markerTintColor = p.temp ? .systemRed : .systemYellow
+                v.glyphImage = UIImage(systemName: p.temp ? "mappin" : "star.fill")
+                v.displayPriority = .required
+                return v
+            }
             guard let t = annotation as? TowerAnnotation else { return nil }
             let v = mapView.dequeueReusableAnnotationView(withIdentifier: "tower") as? MKMarkerAnnotationView
                 ?? MKMarkerAnnotationView(annotation: t, reuseIdentifier: "tower")
@@ -608,6 +705,25 @@ struct TowerMapView: UIViewRepresentable {
                 }
             } else {
                 map.mapType = satellite ? .hybrid : .mutedStandard
+            }
+        }
+        if focusToken != co.lastFocus, let f = focus {
+            co.lastFocus = focusToken
+            co.centered = true
+            map.setRegion(MKCoordinateRegion(center: f, latitudinalMeters: 700, longitudinalMeters: 700), animated: true)
+        }
+        let psig = places.map { "\($0.id)\($0.name)" }.joined(separator: ",") + "|" + (marker.map { "\($0.latitude),\($0.longitude)" } ?? "")
+        if psig != co.placesSig {
+            co.placesSig = psig
+            map.removeAnnotations(map.annotations.filter { $0 is PlaceAnnotation })
+            for p in places {
+                let a = PlaceAnnotation(); a.coordinate = p.coord; a.title = p.name; a.subtitle = p.text
+                map.addAnnotation(a)
+            }
+            if let m = marker {
+                let a = PlaceAnnotation(); a.coordinate = m; a.temp = true
+                a.title = "الموقع المختار"; a.subtitle = String(format: "%.6f, %.6f", m.latitude, m.longitude)
+                map.addAnnotation(a)
             }
         }
         if let u = user, !co.centered {
@@ -681,6 +797,13 @@ struct AntennaAlignView: View {
     @State private var showPinDialog = false
     @State private var mapCenter: CLLocationCoordinate2D?
     @State private var fetchedOnce = false
+    @StateObject private var places = PlacesStore()
+    @State private var showFullMap = false
+    @State private var coordText = ""
+    @State private var coordStatus: String?
+    @State private var focus: CLLocationCoordinate2D?
+    @State private var focusToken = 0
+    @State private var placeName = ""
 
     private var s: [String: String] { router.signal }
     private var userCoord: CLLocationCoordinate2D? { compass.location?.coordinate }
@@ -847,13 +970,21 @@ struct AntennaAlignView: View {
                         .font(.system(size: 14))
                         .tint(Theme.cyan)
 
-                    TowerMapView(user: userCoord, heading: handMode ? nil : compass.heading,
-                                 bestHeading: handMode ? lineHeading : (model.best?.heading ?? lineHeading),
-                                 towers: model.towers, servingID: servingTower?.id, aimedID: aimedTower?.id, radiusKm: radiusKm,
-                                 satellite: satellite,
-                                 onLongPress: { c in pressed = c; showPinDialog = true },
-                                 onCenter: { mapCenter = $0 })
+                    coordBar
+
+                    towerMap(full: false)
                         .frame(height: 340)
+                        .overlay(alignment: .topTrailing) {
+                            Button { showFullMap = true } label: {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .frame(width: 40, height: 40)
+                                    .glass(cornerRadius: 20)
+                            }
+                            .padding(10)
+                            .accessibilityLabel("خريطة كاملة")
+                        }
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .environment(\.layoutDirection, .leftToRight)
 
@@ -879,7 +1010,7 @@ struct AntennaAlignView: View {
                         Button("احذف موقع البرج اللي حددته") { model.removeManual(id: t.id) }
                             .buttonStyle(SecondaryGlassButtonStyle())
                     }
-                    Button("افتح هالمكان في Google Maps") { openGoogleMaps() }
+                    Button("افتح هالمكان في Google Maps") { openGoogleMaps(mapCenter ?? userCoord) }
                         .buttonStyle(SecondaryGlassButtonStyle())
 
                     HStack(spacing: 8) {
@@ -903,6 +1034,8 @@ struct AntennaAlignView: View {
                     legend
                 }
 
+                placesCard
+
                 if !router.neighborCells.isEmpty {
                     GlassCard(title: "خلايا جارة يلقطها الراوتر", icon: "dot.radiowaves.left.and.right") {
                         ForEach(Array(router.neighborCells.prefix(12).enumerated()), id: \.offset) { _, c in
@@ -924,16 +1057,20 @@ struct AntennaAlignView: View {
         .onAppear { compass.start(); model.mergeManual(); UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear { compass.stop(); UIApplication.shared.isIdleTimerDisabled = false }
         .onChange(of: radiusKm) { _ in Task { await fetchTowers() } }
-        .confirmationDialog(servingECI == nil ? "ما أعرف رقم البرج المتصل" : "هذا مكان البرج المتصل؟",
+        .fullScreenCover(isPresented: $showFullMap) { fullMap }
+        .confirmationDialog("وش تبي تسوي بهالمكان؟",
                             isPresented: $showPinDialog, titleVisibility: .visible) {
+            if let c = pressed {
+                Button("احفظه في المواقع") { places.add("", c) }
+            }
             if let eci = servingECI, let c = pressed {
-                Button("ايه، احفظه (\(servingOperator) • موقع \(eci / 256))") {
+                Button("هذا البرج المتصل (\(servingOperator) • موقع \(eci / 256))") {
                     model.saveManual(mnc: servingMNC ?? 0, site: eci / 256, at: c)
                 }
             }
             Button("إلغاء", role: .cancel) {}
         } message: {
-            Text(servingECI == nil ? "اتصل بالراوتر أول عشان أعرف رقم البرج." : "ينحفظ على رقم البرج، ويطلع لك أخضر كل ما شبكت عليه.")
+            Text(pressed.map { String(format: "%.6f, %.6f", $0.latitude, $0.longitude) } ?? "")
         }
         .task {
             if router.plmnNumeric == nil { await router.loadPLMN() }
@@ -1064,8 +1201,166 @@ struct AntennaAlignView: View {
         }
     }
 
-    private func openGoogleMaps() {
-        guard let c = mapCenter ?? userCoord else { return }
+    private func towerMap(full: Bool) -> some View {
+        TowerMapView(user: userCoord, heading: handMode ? nil : compass.heading,
+                     bestHeading: handMode ? lineHeading : (model.best?.heading ?? lineHeading),
+                     towers: model.towers, servingID: servingTower?.id, aimedID: aimedTower?.id, radiusKm: radiusKm,
+                     satellite: satellite, places: places.places, marker: pressed,
+                     focus: focus, focusToken: focusToken,
+                     onLongPress: { c in
+                         pressed = c
+                         if !full { showPinDialog = true }
+                     },
+                     onCenter: { mapCenter = $0 })
+    }
+
+    private func go(to c: CLLocationCoordinate2D, pin: Bool) {
+        if pin { pressed = c }
+        focus = c
+        focusToken += 1
+    }
+
+    private func pasteAndGo() {
+        if let t = UIPasteboard.general.string, !t.isEmpty { coordText = t }
+        Task { await goToText() }
+    }
+
+    private func goToText() async {
+        let t = coordText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { coordStatus = "انسخ الإحداثيات من جوجل ماب أول."; return }
+        coordStatus = "أدور المكان..."
+        if let c = await CoordParser.resolve(t) {
+            go(to: c, pin: true)
+            coordStatus = String(format: "✓ %.6f, %.6f", c.latitude, c.longitude)
+        } else {
+            coordStatus = "⚠️ ما فهمت الإحداثيات. انسخها من جوجل ماب مثل: 24.7136, 46.6753"
+        }
+    }
+
+    private var coordBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                GlassField(placeholder: "الصق إحداثيات أو رابط جوجل ماب", text: $coordText, keyboard: .numbersAndPunctuation)
+                    .environment(\.layoutDirection, .leftToRight)
+                    .onSubmit { Task { await goToText() } }
+                Button("الصق") { pasteAndGo() }
+                    .buttonStyle(PrimaryGlassButtonStyle())
+                    .fixedSize()
+            }
+            if let st = coordStatus {
+                Text(st).font(.footnote).foregroundColor(st.hasPrefix("⚠️") ? Theme.orange : Theme.green)
+                    .environment(\.layoutDirection, .leftToRight)
+            }
+        }
+    }
+
+    private func placeInfo(_ c: CLLocationCoordinate2D) -> String {
+        guard let u = userCoord else { return String(format: "%.6f, %.6f", c.latitude, c.longitude) }
+        let d = CLLocation(latitude: u.latitude, longitude: u.longitude).distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude))
+        let b = Geo.bearing(u, c)
+        return String(format: "%.2f كم • %.0f° ", d / 1000, b) + Geo.compassName(b)
+    }
+
+    private var placesCard: some View {
+        GlassCard(title: "المواقع المحفوظة", icon: "star.fill") {
+            if places.places.isEmpty {
+                Text("افتح الخريطة الكاملة واضغط ضغطة طويلة على أي مكان، أو الصق إحداثيات من جوجل ماب، وبعدها احفظ.")
+                    .font(.footnote).foregroundColor(Theme.secondaryText)
+            }
+            ForEach(places.places) { p in
+                HStack(spacing: 10) {
+                    Button { go(to: p.coord, pin: false) } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(p.name).font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
+                            Text(placeInfo(p.coord)).font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                            Text(p.text).font(.system(size: 11, design: .monospaced)).foregroundColor(Theme.secondaryText)
+                                .environment(\.layoutDirection, .leftToRight)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    Menu {
+                        Button { go(to: p.coord, pin: false) } label: { Label("روح له في الخريطة", systemImage: "scope") }
+                        Button { openGoogleMaps(p.coord) } label: { Label("افتح في Google Maps", systemImage: "map") }
+                        Button { UIPasteboard.general.string = p.text } label: { Label("انسخ الإحداثيات", systemImage: "doc.on.doc") }
+                        if let eci = servingECI {
+                            Button { model.saveManual(mnc: servingMNC ?? 0, site: eci / 256, at: p.coord) } label: {
+                                Label("خلّه البرج المتصل", systemImage: "antenna.radiowaves.left.and.right")
+                            }
+                        }
+                        Button(role: .destructive) { places.remove(p) } label: { Label("احذف", systemImage: "trash") }
+                    } label: {
+                        Image(systemName: "ellipsis.circle").font(.system(size: 22)).foregroundColor(Theme.cyan)
+                    }
+                }
+                .padding(10)
+                .glass(cornerRadius: 14)
+            }
+        }
+    }
+
+    private var fullMap: some View {
+        ZStack {
+            towerMap(full: true)
+                .environment(\.layoutDirection, .leftToRight)
+                .ignoresSafeArea()
+            VStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Button("تم") { showFullMap = false }
+                        .buttonStyle(PrimaryGlassButtonStyle())
+                    Spacer()
+                    Button { satellite.toggle() } label: {
+                        Image(systemName: satellite ? "map" : "globe.americas.fill").frame(width: 20)
+                    }
+                    .buttonStyle(SecondaryGlassButtonStyle())
+                    Button { if let u = userCoord { go(to: u, pin: false) } } label: {
+                        Image(systemName: "location.fill").frame(width: 20)
+                    }
+                    .buttonStyle(SecondaryGlassButtonStyle())
+                }
+                coordBar
+                    .padding(10)
+                    .glass(cornerRadius: 18)
+                Spacer()
+                if let c = pressed {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("الموقع المختار").font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
+                        Text(String(format: "%.6f, %.6f", c.latitude, c.longitude))
+                            .font(.system(size: 13, design: .monospaced)).foregroundColor(Theme.secondaryText)
+                            .environment(\.layoutDirection, .leftToRight)
+                        Text(placeInfo(c)).font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+                        GlassField(placeholder: "اسم الموقع (مثلًا: برج موبايلي)", text: $placeName, keyboard: .default)
+                        HStack(spacing: 8) {
+                            Button("احفظ") { places.add(placeName, c); placeName = ""; pressed = nil }
+                                .buttonStyle(PrimaryGlassButtonStyle())
+                            if let eci = servingECI {
+                                Button("البرج المتصل") { model.saveManual(mnc: servingMNC ?? 0, site: eci / 256, at: c); pressed = nil }
+                                    .buttonStyle(SecondaryGlassButtonStyle())
+                            }
+                            Button { openGoogleMaps(c) } label: { Image(systemName: "map").frame(width: 20) }
+                                .buttonStyle(SecondaryGlassButtonStyle())
+                            Button { pressed = nil } label: { Image(systemName: "xmark").frame(width: 20) }
+                                .buttonStyle(SecondaryGlassButtonStyle())
+                        }
+                    }
+                    .padding(14)
+                    .glass(cornerRadius: 22)
+                } else {
+                    Text("اضغط ضغطة طويلة على أي مكان عشان تختاره")
+                        .font(.system(size: 14, weight: .semibold)).foregroundColor(.white)
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .glassCapsule()
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+        .preferredColorScheme(.dark)
+        .environment(\.layoutDirection, .rightToLeft)
+    }
+
+    private func openGoogleMaps(_ c: CLLocationCoordinate2D?) {
+        guard let c else { return }
         let app = URL(string: String(format: "comgooglemaps://?center=%.6f,%.6f&zoom=18&views=satellite", c.latitude, c.longitude))!
         let web = URL(string: String(format: "https://www.google.com/maps/@?api=1&map_action=map&center=%.6f,%.6f&zoom=18&basemap=satellite", c.latitude, c.longitude))!
         UIApplication.shared.open(app, options: [:]) { ok in

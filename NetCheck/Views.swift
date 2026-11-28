@@ -693,9 +693,10 @@ struct RouterView: View {
             ScreenHeader(title: "الراوتر", subtitle: "سجّل دخولك وثبّت الـ DNS") {
                 HStack(spacing: 8) {
                     Button { showAdvanced = true } label: {
-                        Label("متقدم", systemImage: "slider.horizontal.3")
+                        Image(systemName: "slider.horizontal.3").frame(width: 20)
                     }
                     .buttonStyle(SecondaryGlassButtonStyle())
+                    .accessibilityLabel("متقدم")
                     Button { showLog = true } label: {
                         Image(systemName: router.recording ? "record.circle.fill" : "record.circle")
                             .foregroundColor(router.recording ? .red : .white)
