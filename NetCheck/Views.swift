@@ -206,7 +206,7 @@ struct SpeedView: View {
 
     var body: some View {
         ScreenScroll {
-            ScreenHeader(title: "فحص الشبكة", subtitle: "أهلًا") {
+            ScreenHeader(title: "فحص الشبكة", subtitle: "نسخة build-" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?")) {
                 HStack(spacing: 8) {
                     ConnectionPill()
                     Button { showResults = true } label: {
