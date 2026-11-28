@@ -931,10 +931,26 @@ struct ConnectedCellView: View {
     }
     private var nrKeys: [String] { s.keys.filter { $0.lowercased().hasPrefix("nr") } }
     private var hasNR: Bool { !nrKeys.isEmpty }
-    private var lteBand: String? { first(["band"]) }
-    private var nrBand: String? { first(["nrband", "nr_band"]) ?? router.lockNR.flatMap { $0.bands.count == 1 ? String($0.bands[0]) : nil } }
+    /// الراوتر أحيانًا يعطي الباند كذا: 20MHz@300(B1) + 100MHz@663334(N77)
+    private var entries: [BandEntry] { BandEntry.parse(first(["band"]) ?? "") }
+    private var lteEntries: [BandEntry] { entries.filter { !$0.nr } }
+    private var nrEntries: [BandEntry] { entries.filter { $0.nr } }
+
+    private var lteBand: String? {
+        if !entries.isEmpty { return lteEntries.first?.number }
+        return first(["band"]).map { String($0.filter(\.isNumber)) }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+    private var nrBand: String? {
+        nrEntries.first?.number ?? first(["nrband", "nr_band"]).map { String($0.filter(\.isNumber)) }
+            ?? router.lockNR.flatMap { $0.bands.count == 1 ? String($0.bands[0]) : nil }
+    }
 
     private var summary: String {
+        if !entries.isEmpty {
+            var parts = entries.map(\.label)
+            if hasNR && nrEntries.isEmpty { parts.append(nrBand.map { "n\($0)" } ?? "5G") }
+            return parts.joined(separator: " + ")
+        }
         var parts: [String] = []
         if let b = lteBand { parts.append("B\(b)") }
         for c in router.caCells {
@@ -976,11 +992,11 @@ struct ConnectedCellView: View {
                         SignalTile(title: "SINR", raw: s["sinr"], q: quality(signalValue(s["sinr"]), excellent: 20, good: 13, fair: 0))
                         SignalTile(title: "RSRQ", raw: s["rsrq"], q: quality(signalValue(s["rsrq"]), excellent: -10, good: -15, fair: -20))
                     }
-                    InfoRow(label: "النطاق", value: lteBand.map { "B\($0)" } ?? "—")
-                    InfoRow(label: "التردد (EARFCN)", value: num(first(["earfcn", "ltedlfreq", "dlfrequency"])) ?? "—")
+                    InfoRow(label: "النطاق", value: lteEntries.isEmpty ? (lteBand.map { "B\($0)" } ?? "—") : lteEntries.map(\.label).joined(separator: " + "))
+                    InfoRow(label: "التردد (EARFCN)", value: num(first(["earfcn", "ltedlfreq", "dlfrequency"])) ?? (lteEntries.isEmpty ? "—" : lteEntries.map(\.freq).joined(separator: " / ")))
                     InfoRow(label: "رقم الخلية (PCI)", value: s["pci"] ?? "—")
                     InfoRow(label: "رقم البرج (Cell ID)", value: s["cell_id"] ?? "—")
-                    InfoRow(label: "عرض النطاق", value: first(["dlbandwidth"]) ?? "—")
+                    InfoRow(label: "عرض النطاق", value: first(["dlbandwidth"]) ?? (lteEntries.isEmpty ? "—" : lteEntries.map(\.bw).joined(separator: " + ")))
                     Button("اقفل 4G على هالخلية") { lockNR = false; showConfirm = true }
                         .buttonStyle(SecondaryGlassButtonStyle())
                         .disabled(lteBand == nil || s["pci"] == nil)
@@ -993,10 +1009,13 @@ struct ConnectedCellView: View {
                             SignalTile(title: "SINR", raw: s["nrsinr"], q: quality(signalValue(s["nrsinr"]), excellent: 20, good: 13, fair: 0))
                             SignalTile(title: "RSRQ", raw: s["nrrsrq"], q: quality(signalValue(s["nrrsrq"]), excellent: -10, good: -15, fair: -20))
                         }
-                        InfoRow(label: "النطاق", value: nrBand.map { "n\($0)" } ?? "—")
-                        InfoRow(label: "التردد (ARFCN)", value: num(first(["nrearfcn", "nrdlfreq", "nr_arfcn"])) ?? "—")
+                        InfoRow(label: "النطاق", value: nrEntries.isEmpty ? (nrBand.map { "n\($0)" } ?? "—") : nrEntries.map(\.label).joined(separator: " + "))
+                        InfoRow(label: "التردد (ARFCN)", value: nrEntries.isEmpty ? (num(first(["nrearfcn", "nrdlfreq", "nr_arfcn"])) ?? "—") : nrEntries.map(\.freq).joined(separator: " / "))
+                        if nrEntries.count > 1 {
+                            Text("تجميع 5G (NR-CA): \(nrEntries.count) ناقل على n\(nrBand ?? "")").font(.footnote).foregroundColor(Theme.green)
+                        }
                         InfoRow(label: "رقم الخلية (PCI)", value: first(["nrpci", "nr_pci"]) ?? "—")
-                        InfoRow(label: "عرض النطاق", value: first(["nrdlbandwidth"]) ?? "—")
+                        InfoRow(label: "عرض النطاق", value: nrEntries.isEmpty ? (first(["nrdlbandwidth"]) ?? "—") : nrEntries.map(\.bw).joined(separator: " + "))
                         Button("اقفل 5G على هالخلية") { lockNR = true; showConfirm = true }
                             .buttonStyle(SecondaryGlassButtonStyle())
                             .disabled(first(["nrpci", "nr_pci"]) == nil)
@@ -1046,5 +1065,27 @@ struct ConnectedCellView: View {
         let side = RouterController.LockSide(mode: "2", bands: [b], freq: c.freq, pci: c.pci)
         if lockNR { await router.applyLock(lte: router.lockLTE, nr: side) }
         else { await router.applyLock(lte: side, nr: router.lockNR) }
+    }
+}
+
+// MARK: - تحليل نص الباندات
+
+struct BandEntry {
+    let bw: String
+    let freq: String
+    let band: String   // B1 أو N77
+    var nr: Bool { band.uppercased().hasPrefix("N") }
+    var number: String { String(band.filter(\.isNumber)) }
+    var label: String { (nr ? "n" : "B") + number }
+
+    static func parse(_ s: String) -> [BandEntry] {
+        guard s.contains("@"), let re = try? NSRegularExpression(pattern: "([0-9.]+\\s*MHz)?@([0-9]+)\\(([BbNn]?[0-9]+)\\)") else { return [] }
+        let ns = s as NSString
+        return re.matches(in: s, range: NSRange(location: 0, length: ns.length)).map { m in
+            func g(_ i: Int) -> String { m.range(at: i).location == NSNotFound ? "" : ns.substring(with: m.range(at: i)) }
+            var b = g(3).uppercased()
+            if b.first?.isNumber == true { b = "B" + b }
+            return BandEntry(bw: g(1).replacingOccurrences(of: " ", with: ""), freq: g(2), band: b)
+        }
     }
 }

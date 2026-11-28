@@ -820,14 +820,18 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
             }
             return v.filter(\.isNumber)
         }
+        let entries = BandEntry.parse(s["band"] ?? "")
         if nr {
-            let band = num(s["nrband"] ?? s["nr_band"])
-            let freq = num(s["nrearfcn"] ?? s["nrdlfreq"] ?? s["nr_arfcn"])
+            let e = entries.first(where: { $0.nr })
+            var band = e?.number ?? num(s["nrband"] ?? s["nr_band"])
+            if band.count > 3 { band = "" }
+            let freq = num(s["nrearfcn"] ?? s["nrdlfreq"] ?? s["nr_arfcn"]).nilIfEmpty ?? e?.freq ?? ""
             let pci = num(s["nrpci"] ?? s["nr_pci"])
             return (band.isEmpty && freq.isEmpty && pci.isEmpty) ? nil : (band, freq, pci)
         }
-        let band = num(s["band"])
-        let freq = num(s["earfcn"] ?? s["dlfrequency"] ?? s["ltedlfreq"])
+        let e = entries.first(where: { !$0.nr })
+        let band = e?.number ?? (entries.isEmpty ? num(s["band"]) : "")
+        let freq = num(s["earfcn"] ?? s["dlfrequency"] ?? s["ltedlfreq"]).nilIfEmpty ?? e?.freq ?? ""
         let pci = num(s["pci"])
         return (band.isEmpty && freq.isEmpty && pci.isEmpty) ? nil : (band, freq, pci)
     }
@@ -1336,4 +1340,8 @@ final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         target?.userContentController(userContentController, didReceive: message)
     }
+}
+
+extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

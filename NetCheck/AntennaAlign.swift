@@ -133,6 +133,7 @@ struct CellTower: Identifiable, Equatable {
     var lat: Double
     var lon: Double
     var samples: Int
+    var manual = false
     var coord: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: lat, longitude: lon) }
 
     var operatorName: String {
@@ -188,6 +189,22 @@ enum OpenCellID {
         if text.contains("\"code\":1") || text.lowercased().contains("no cells") || text.contains("\"count\":0") { return [] }
         if obj is [String: Any] { return [] }
         throw Failure.message("رد غير مفهوم من OpenCelliD (\(code)).")
+    }
+
+    /// يدور خلية وحدة برقمها (يحتاج TAC)
+    static func lookup(key: String, mnc: Int, tac: Int, eci: Int) async -> CellTower? {
+        var c = URLComponents(string: "https://opencellid.org/cell/get")!
+        c.queryItems = [
+            URLQueryItem(name: "key", value: key), URLQueryItem(name: "mcc", value: "420"),
+            URLQueryItem(name: "mnc", value: String(mnc)), URLQueryItem(name: "lac", value: String(tac)),
+            URLQueryItem(name: "cellid", value: String(eci)), URLQueryItem(name: "radio", value: "LTE"),
+            URLQueryItem(name: "format", value: "json"),
+        ]
+        guard let (data, _) = try? await URLSession.shared.data(from: c.url!),
+              let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let lat = dbl(d["lat"]), let lon = dbl(d["lon"]) else { return nil }
+        return CellTower(id: "\(mnc)-LTE-\(eci / 256)", mnc: mnc, radio: "LTE", site: eci / 256, cellIDs: [eci],
+                         lat: lat, lon: lon, samples: intValue(d["samples"]) ?? 0)
     }
 
     /// يجيب الأبراج حول نقطة (يقسم المنطقة مربعات صغيرة)
@@ -310,6 +327,46 @@ final class AlignModel: ObservableObject {
         aligned = false
     }
 
+    // أبراج حددها المستخدم بنفسه (تنحفظ على رقم الموقع eNB)
+    static let manualKey = "manualTowers"
+
+    func manualTowers() -> [CellTower] {
+        let d = UserDefaults.standard.dictionary(forKey: Self.manualKey) as? [String: [String: Double]] ?? [:]
+        return d.compactMap { id, v in
+            guard let lat = v["lat"], let lon = v["lon"], let mnc = v["mnc"], let site = v["site"] else { return nil }
+            return CellTower(id: id, mnc: Int(mnc), radio: "LTE", site: Int(site), cellIDs: [], lat: lat, lon: lon, samples: 0, manual: true)
+        }
+    }
+
+    func saveManual(mnc: Int, site: Int, at c: CLLocationCoordinate2D) {
+        var d = UserDefaults.standard.dictionary(forKey: Self.manualKey) as? [String: [String: Double]] ?? [:]
+        d["\(mnc)-LTE-\(site)"] = ["lat": c.latitude, "lon": c.longitude, "mnc": Double(mnc), "site": Double(site)]
+        UserDefaults.standard.set(d, forKey: Self.manualKey)
+        mergeManual()
+    }
+
+    func removeManual(id: String) {
+        var d = UserDefaults.standard.dictionary(forKey: Self.manualKey) as? [String: [String: Double]] ?? [:]
+        d[id] = nil
+        UserDefaults.standard.set(d, forKey: Self.manualKey)
+        towers.removeAll { $0.id == id && $0.manual }
+        mergeManual()
+    }
+
+    /// اليدوي يغلب القاعدة لنفس الموقع
+    func mergeManual() {
+        let manual = manualTowers()
+        let ids = Set(manual.map(\.id))
+        towers = towers.filter { !ids.contains($0.id) && !$0.manual } + manual
+    }
+
+    var operatorCounts: String {
+        let db = towers.filter { !$0.manual }
+        return [(1, "STC"), (4, "زين"), (3, "موبايلي")]
+            .map { m, n in "\(n) \(db.filter { $0.mnc == m }.count)" }
+            .joined(separator: " • ")
+    }
+
     func loadTowers(key: String, at loc: CLLocationCoordinate2D, radiusKm: Double) async {
         guard !key.isEmpty else { towerStatus = "حط مفتاح OpenCelliD عشان تطلع الأبراج."; return }
         loadingTowers = true
@@ -317,7 +374,8 @@ final class AlignModel: ObservableObject {
         do {
             let t = try await OpenCellID.towers(key: key, center: loc, radiusKm: radiusKm)
             towers = t
-            towerStatus = t.isEmpty ? "ما لقيت أبراج مسجلة في هالنطاق. جرب نطاق أكبر." : nil
+            mergeManual()
+            towerStatus = t.isEmpty ? "ما لقيت أبراج 4G/5G مسجلة في هالنطاق. جرب نطاق أكبر أو حدد برجك بنفسك." : nil
         } catch OpenCellID.Failure.message(let m) {
             towerStatus = "⚠️ " + m
         } catch {
@@ -421,8 +479,25 @@ struct TowerMapView: UIViewRepresentable {
     let servingID: String?
     let aimedID: String?
     let radiusKm: Double
+    var satellite = false
+    var onLongPress: (CLLocationCoordinate2D) -> Void = { _ in }
+    var onCenter: (CLLocationCoordinate2D) -> Void = { _ in }
 
     final class Coordinator: NSObject, MKMapViewDelegate {
+        var onLongPress: (CLLocationCoordinate2D) -> Void = { _ in }
+        var onCenter: (CLLocationCoordinate2D) -> Void = { _ in }
+        var lastSatellite: Bool?
+
+        @objc func longPress(_ g: UILongPressGestureRecognizer) {
+            guard g.state == .began, let map = g.view as? MKMapView else { return }
+            onLongPress(map.convert(g.location(in: map), toCoordinateFrom: map))
+        }
+
+        func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            let c = mapView.centerCoordinate
+            DispatchQueue.main.async { self.onCenter(c) }
+        }
+
         var towerSig = ""
         var coneHeading: Double = -999
         var bestSig = ""
@@ -486,17 +561,36 @@ struct TowerMapView: UIViewRepresentable {
         map.showsUserLocation = true
         map.showsCompass = false
         map.showsBuildings = false
+        map.addGestureRecognizer(UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.longPress(_:))))
         return map
     }
 
     func updateUIView(_ map: MKMapView, context: Context) {
         let co = context.coordinator
+        co.onLongPress = onLongPress
+        co.onCenter = onCenter
+        if co.lastSatellite != satellite {
+            co.lastSatellite = satellite
+            if #available(iOS 16.0, *) {
+                if satellite {
+                    let cfg = MKHybridMapConfiguration(elevationStyle: .flat)
+                    cfg.pointOfInterestFilter = .excludingAll
+                    map.preferredConfiguration = cfg
+                } else {
+                    let cfg = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
+                    cfg.pointOfInterestFilter = .excludingAll
+                    map.preferredConfiguration = cfg
+                }
+            } else {
+                map.mapType = satellite ? .hybrid : .mutedStandard
+            }
+        }
         if let u = user, !co.centered {
             co.centered = true
             map.setRegion(MKCoordinateRegion(center: u, latitudinalMeters: radiusKm * 2200, longitudinalMeters: radiusKm * 2200), animated: false)
         }
         // الأبراج
-        let sig = towers.map(\.id).joined(separator: ",") + "|\(servingID ?? "")|\(aimedID ?? "")|\(radiusKm)"
+        let sig = towers.map { "\($0.id)\($0.manual ? "m\($0.lat)" : "")" }.joined(separator: ",") + "|\(servingID ?? "")|\(aimedID ?? "")|\(radiusKm)"
         if sig != co.towerSig {
             co.towerSig = sig
             map.removeAnnotations(map.annotations.filter { $0 is TowerAnnotation })
@@ -509,7 +603,7 @@ struct TowerMapView: UIViewRepresentable {
                 a.tint = t.color
                 a.serving = t.id == servingID
                 a.aimed = t.id == aimedID
-                a.title = (a.serving ? "متصل • " : "") + "\(t.operatorName) \(t.radio == "NR" ? "5G" : "4G")"
+                a.title = (a.serving ? "متصل • " : "") + "\(t.operatorName) \(t.radio == "NR" ? "5G" : "4G")" + (t.manual ? " (حددته أنت)" : "")
                 if let u = user {
                     let d = CLLocation(latitude: u.latitude, longitude: u.longitude).distance(from: CLLocation(latitude: t.lat, longitude: t.lon))
                     a.subtitle = String(format: "%.2f كم • %.0f° • موقع %d", d / 1000, Geo.bearing(u, t.coord), t.site)
@@ -557,18 +651,39 @@ struct AntennaAlignView: View {
     @AppStorage("alignSavedHeading") private var savedHeading = -1.0
     @AppStorage("alignSavedScore") private var savedScore = 0.0
     @AppStorage("alignHandMode") private var handMode = true
+    @AppStorage("alignSatellite") private var satellite = false
+    @State private var pressed: CLLocationCoordinate2D?
+    @State private var showPinDialog = false
+    @State private var mapCenter: CLLocationCoordinate2D?
+    @State private var fetchedOnce = false
 
     private var s: [String: String] { router.signal }
     private var userCoord: CLLocationCoordinate2D? { compass.location?.coordinate }
 
-    private var servingTower: CellTower? {
-        let mnc = router.plmnNumeric.flatMap { $0.count >= 5 ? Int($0.dropFirst(3)) : nil }
+    private var servingMNC: Int? { router.plmnNumeric.flatMap { $0.count >= 5 ? Int($0.dropFirst(3)) : nil } }
+    private var servingECI: Int? {
         guard let raw = s["cell_id"], !raw.isEmpty else { return nil }
-        let eci = Int(raw) ?? Int(raw, radix: 16)
-        guard let eci else { return nil }
+        return Int(raw) ?? Int(raw, radix: 16)
+    }
+    private var servingTAC: Int? {
+        guard let raw = s["tac"] ?? s["lac"] ?? s["TAC"], !raw.isEmpty else { return nil }
+        return Int(raw) ?? Int(raw, radix: 16)
+    }
+    private var servingOperator: String {
+        switch servingMNC { case 1: return "STC"; case 3: return "موبايلي"; case 4: return "زين"; default: return "شبكتك" }
+    }
+
+    private var servingTower: CellTower? {
+        let mnc = servingMNC
+        guard let eci = servingECI else { return nil }
         let candidates = model.towers.filter { mnc == nil || $0.mnc == mnc }
         if let t = candidates.first(where: { $0.cellIDs.contains(eci) }) { return t }
         return candidates.first(where: { $0.radio == "LTE" && $0.site == eci / 256 })
+    }
+
+    /// الخط الأخضر: للبرج المتصل، وإلا أقوى اتجاه من المسح، وإلا المحفوظ
+    private var lineHeading: Double? {
+        servingBearing ?? model.best?.heading ?? (savedHeading >= 0 ? savedHeading : nil)
     }
 
     private var servingBearing: Double? {
@@ -703,14 +818,26 @@ struct AntennaAlignView: View {
                     }
                     .pickerStyle(.segmented)
 
+                    Toggle("صور القمر الصناعي", isOn: $satellite)
+                        .font(.system(size: 14))
+                        .tint(Theme.cyan)
+
                     TowerMapView(user: userCoord, heading: handMode ? nil : compass.heading,
-                                 bestHeading: handMode ? servingBearing : model.best?.heading,
-                                 towers: model.towers, servingID: servingTower?.id, aimedID: aimedTower?.id, radiusKm: radiusKm)
+                                 bestHeading: handMode ? lineHeading : (model.best?.heading ?? lineHeading),
+                                 towers: model.towers, servingID: servingTower?.id, aimedID: aimedTower?.id, radiusKm: radiusKm,
+                                 satellite: satellite,
+                                 onLongPress: { c in pressed = c; showPinDialog = true },
+                                 onCenter: { mapCenter = $0 })
                         .frame(height: 340)
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .environment(\.layoutDirection, .leftToRight)
 
                     if let st = model.towerStatus { Text(st).font(.footnote).foregroundColor(Theme.orange) }
+                    if fetchedOnce && !model.loadingTowers {
+                        Text("في القاعدة: \(model.operatorCounts)").font(.footnote).foregroundColor(Theme.secondaryText)
+                    }
+                    Text("البرج مو طالع؟ امشِ على الخط الأخضر بالقمر الصناعي، وإذا شفت العمود اضغط عليه ضغطة طويلة.")
+                        .font(.footnote).foregroundColor(Theme.secondaryText)
 
                     if let t = aimedTower {
                         towerRow(t, title: t.id == servingTower?.id ? "السهم على البرج المتصل" : "السهم على برج")
@@ -719,10 +846,16 @@ struct AntennaAlignView: View {
                         if t.id != aimedTower?.id {
                             towerRow(t, title: handMode ? "البرج المتصل • وجّه الأنتينا على الخط الأخضر" : "البرج المتصل")
                         }
-                    } else if !model.towers.isEmpty, let cid = s["cell_id"] {
-                        Text("برجك (Cell ID \(cid)) مو مسجل في OpenCelliD. اعتمد على العدّاد.")
+                    } else if fetchedOnce, let cid = s["cell_id"] {
+                        Text("برجك (\(servingOperator) • Cell ID \(cid)) مو مسجل في القاعدة. حدده بنفسك بضغطة طويلة على الخريطة.")
                             .font(.footnote).foregroundColor(Theme.secondaryText)
                     }
+                    if let t = servingTower, t.manual {
+                        Button("احذف موقع البرج اللي حددته") { model.removeManual(id: t.id) }
+                            .buttonStyle(SecondaryGlassButtonStyle())
+                    }
+                    Button("افتح هالمكان في Google Maps") { openGoogleMaps() }
+                        .buttonStyle(SecondaryGlassButtonStyle())
 
                     HStack(spacing: 8) {
                         Button(model.loadingTowers ? "جاري..." : "حدّث الأبراج") { Task { await fetchTowers() } }
@@ -763,9 +896,20 @@ struct AntennaAlignView: View {
         }
         .preferredColorScheme(.dark)
         .environment(\.layoutDirection, .rightToLeft)
-        .onAppear { compass.start(); UIApplication.shared.isIdleTimerDisabled = true }
+        .onAppear { compass.start(); model.mergeManual(); UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear { compass.stop(); UIApplication.shared.isIdleTimerDisabled = false }
         .onChange(of: radiusKm) { _ in Task { await fetchTowers() } }
+        .confirmationDialog(servingECI == nil ? "ما أعرف رقم البرج المتصل" : "هذا مكان البرج المتصل؟",
+                            isPresented: $showPinDialog, titleVisibility: .visible) {
+            if let eci = servingECI, let c = pressed {
+                Button("ايه، احفظه (\(servingOperator) • موقع \(eci / 256))") {
+                    model.saveManual(mnc: servingMNC ?? 0, site: eci / 256, at: c)
+                }
+            }
+            Button("إلغاء", role: .cancel) {}
+        } message: {
+            Text(servingECI == nil ? "اتصل بالراوتر أول عشان أعرف رقم البرج." : "ينحفظ على رقم البرج، ويطلع لك أخضر كل ما شبكت عليه.")
+        }
         .task {
             if router.plmnNumeric == nil { await router.loadPLMN() }
             var n = 0
@@ -856,6 +1000,21 @@ struct AntennaAlignView: View {
     private func fetchTowers() async {
         guard let u = userCoord else { model.towerStatus = "أنتظر موقعك..."; return }
         await model.loadTowers(key: apiKey, at: u, radiusKm: radiusKm)
+        fetchedOnce = true
+        // برجك مو طالع؟ ندوره مباشرة برقمه
+        if servingTower == nil, !apiKey.isEmpty, let mnc = servingMNC, let tac = servingTAC, let eci = servingECI,
+           let t = await OpenCellID.lookup(key: apiKey, mnc: mnc, tac: tac, eci: eci) {
+            if !model.towers.contains(where: { $0.id == t.id }) { model.towers.append(t) }
+        }
+    }
+
+    private func openGoogleMaps() {
+        guard let c = mapCenter ?? userCoord else { return }
+        let app = URL(string: String(format: "comgooglemaps://?center=%.6f,%.6f&zoom=18&views=satellite", c.latitude, c.longitude))!
+        let web = URL(string: String(format: "https://www.google.com/maps/@?api=1&map_action=map&center=%.6f,%.6f&zoom=18&basemap=satellite", c.latitude, c.longitude))!
+        UIApplication.shared.open(app, options: [:]) { ok in
+            if !ok { UIApplication.shared.open(web) }
+        }
     }
 
     private func towerRow(_ t: CellTower, title: String) -> some View {

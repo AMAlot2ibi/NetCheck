@@ -903,6 +903,8 @@ struct SignalTile: View {
             Text(title).font(.system(size: 12, weight: .medium)).foregroundColor(Theme.secondaryText)
             Text(raw ?? "—")
                 .font(.system(size: 20, weight: .bold, design: .rounded))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
                 .monospacedDigit()
                 .foregroundColor(.white)
                 .environment(\.layoutDirection, .leftToRight)
