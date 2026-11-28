@@ -300,6 +300,31 @@ final class AlignModel: ObservableObject {
 
     func resetPeak() { history = []; peak = nil; peakSignal = [:]; atPeak = false; backToPeak = false; dropped = false }
 
+    // مرحلتين: 0 يمين ويسار، 1 فوق وتحت — كل وحدة لها قمة
+    struct StageState { var history: [Double] = []; var peak: Double?; var peakSignal: [String: String] = [:] }
+    @Published var stage = 0
+    private var saved: [Int: StageState] = [:]
+    var stagePeaks: [Int: Double] { var d = saved.compactMapValues(\.peak); d[stage] = peak; return d }
+
+    func switchStage(_ new: Int) {
+        guard new != stage else { return }
+        saved[stage] = StageState(history: history, peak: peak, peakSignal: peakSignal)
+        let st = saved[new] ?? StageState()
+        stage = new
+        history = st.history; peak = st.peak; peakSignal = st.peakSignal
+        atPeak = false; backToPeak = false; dropped = false
+    }
+
+    /// 1 يرتفع، -1 ينزل، 0 ثابت
+    var trend: Int {
+        guard history.count >= 4 else { return 0 }
+        let last = history[history.count - 1]
+        let prev = history.suffix(4).dropLast().reduce(0, +) / 3
+        if last - prev > 0.015 { return 1 }
+        if prev - last > 0.015 { return -1 }
+        return 0
+    }
+
     static let step = 5.0
 
     var best: (heading: Double, score: Double)? {
@@ -944,57 +969,88 @@ struct AntennaAlignView: View {
         }
     }
 
+    private func primary(_ sig: [String: String]) -> (name: String, rsrp: Double?, sinr: Double?) {
+        if signalValue(sig["nrrsrp"]) != nil { return ("5G", signalValue(sig["nrrsrp"]), signalValue(sig["nrsinr"])) }
+        return ("4G", signalValue(sig["rsrp"]), signalValue(sig["sinr"]))
+    }
+
     private var handCard: some View {
         let sc = model.currentScore
         let peak = model.peak
+        let cur = primary(s), pk = primary(model.peakSignal)
+        let dRSRP: Double? = { if let a = cur.rsrp, let b = pk.rsrp { return a - b }; return nil }()
         return GlassCard(highlighted: model.atPeak) {
-            HStack(alignment: .firstTextBaseline) {
+            Picker("", selection: Binding(get: { model.stage }, set: { model.switchStage($0) })) {
+                Text("١- يمين ويسار").tag(0)
+                Text("٢- فوق وتحت").tag(1)
+            }
+            .pickerStyle(.segmented)
+
+            PeakGauge(value: sc, peak: peak, atPeak: model.atPeak)
+                .frame(height: 190)
+
+            HStack(spacing: 10) {
+                Image(systemName: model.trend > 0 ? "arrow.up.circle.fill" : model.trend < 0 ? "arrow.down.circle.fill" : "equal.circle.fill")
+                    .font(.system(size: 30))
+                    .foregroundColor(model.trend > 0 ? Theme.green : model.trend < 0 ? .red : Theme.secondaryText)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("الإشارة الحين").font(.system(size: 12)).foregroundColor(Theme.secondaryText)
-                    Text(sc.map { "\(Int($0 * 100))%" } ?? "—")
-                        .font(.system(size: 54, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundColor(SignalScore.color(sc))
-                        .numericTransition()
-                    Text(SignalScore.label(sc)).font(.system(size: 14, weight: .semibold)).foregroundColor(SignalScore.color(sc))
+                    Text(model.trend > 0 ? "ترتفع" : model.trend < 0 ? "تنزل" : "ثابتة")
+                        .font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
+                    if let d = dRSRP, peak != nil {
+                        Text(abs(d) < 1 ? "على القمة" : String(format: "تحت القمة بـ %.0f dB", abs(d)))
+                            .font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+                    }
                 }
                 Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("أعلى قراءة").font(.system(size: 12)).foregroundColor(Theme.secondaryText)
-                    Text(peak.map { "\(Int($0 * 100))%" } ?? "—")
-                        .font(.system(size: 30, weight: .bold, design: .rounded))
-                        .foregroundColor(Theme.mint)
-                    if let p = model.peakSignal["nrrsrp"] ?? model.peakSignal["rsrp"] {
-                        Text(p).font(.system(size: 12)).foregroundColor(Theme.secondaryText)
-                            .environment(\.layoutDirection, .leftToRight)
-                    }
-                }
             }
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.1))
-                    Capsule().fill(SignalScore.color(sc)).frame(width: g.size.width * CGFloat(sc ?? 0))
-                    if let peak {
-                        Rectangle().fill(Theme.mint).frame(width: 3, height: 22).offset(x: g.size.width * CGFloat(peak) - 1.5)
-                    }
-                }
-                .environment(\.layoutDirection, .leftToRight)
-            }
-            .frame(height: 22)
-            Sparkline(values: model.history.map { $0 * 100 })
-                .frame(height: 60)
-                .environment(\.layoutDirection, .leftToRight)
+
             Text(model.backToPeak && model.atPeak ? "رجعت للقمة: ثبّت هنا" :
                  model.atPeak ? "على أعلى قراءة: ثبّت" :
-                 (peak == nil ? "حرّك الأنتينا ببطء وراقب الرقم" : "حرّك الأنتينا ببطء… ارجع للقمة"))
-                .font(.system(size: 17, weight: .semibold))
+                 (peak == nil ? (model.stage == 0 ? "حرّك الأنتينا يمين ويسار ببطء" : "ميّل الأنتينا فوق وتحت ببطء")
+                              : "ارجع لين الإبرة تلمس الخط الأخضر"))
+                .font(.system(size: 18, weight: .bold))
                 .foregroundColor(model.atPeak ? Theme.green : .white)
                 .frame(maxWidth: .infinity)
-            Text("التقييم: 5G وزنه 70% و 4G وزنه 30% (RSRP + SINR). صوت واهتزاز مع كل قمة جديدة.")
+
+            // الحين مقابل القمة
+            VStack(spacing: 6) {
+                HStack {
+                    Text("").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("الحين").frame(width: 80)
+                    Text("القمة").frame(width: 80).foregroundColor(Theme.green)
+                }
+                .font(.system(size: 12, weight: .semibold)).foregroundColor(Theme.secondaryText)
+                compareRow("5G RSRP", s["nrrsrp"], model.peakSignal["nrrsrp"])
+                compareRow("5G SINR", s["nrsinr"], model.peakSignal["nrsinr"])
+                compareRow("4G RSRP", s["rsrp"], model.peakSignal["rsrp"])
+                compareRow("4G SINR", s["sinr"], model.peakSignal["sinr"])
+            }
+
+            Sparkline(values: model.history.map { $0 * 100 })
+                .frame(height: 50)
+                .environment(\.layoutDirection, .leftToRight)
+
+            if let p0 = model.stagePeaks[0], let p1 = model.stagePeaks[1] {
+                Text("قمة يمين ويسار \(Int(p0 * 100))% • قمة فوق وتحت \(Int(p1 * 100))%")
+                    .font(.footnote).foregroundColor(Theme.mint).frame(maxWidth: .infinity)
+            }
+            Text("التقييم: 5G بوزن 70% و4G بوزن 30%، من RSRP وSINR. فيه صوت واهتزاز مع كل قمة جديدة.")
                 .font(.footnote).foregroundColor(Theme.secondaryText)
-            Button("ابدأ من جديد") { model.resetPeak() }
+            Button("صفّر قمة هالمرحلة") { model.resetPeak() }
                 .buttonStyle(SecondaryGlassButtonStyle())
         }
+    }
+
+    private func compareRow(_ title: String, _ now: String?, _ pk: String?) -> some View {
+        HStack {
+            Text(title).frame(maxWidth: .infinity, alignment: .leading).foregroundColor(Theme.secondaryText)
+            Text(now ?? "—").frame(width: 80).foregroundColor(.white)
+            Text(pk ?? "—").frame(width: 80).foregroundColor(Theme.green)
+        }
+        .font(.system(size: 13, weight: .medium, design: .rounded))
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
     }
 
     private func fetchTowers() async {
@@ -1049,5 +1105,68 @@ struct AntennaAlignView: View {
 
     private func legendDot(_ c: Color, _ t: String) -> some View {
         HStack(spacing: 4) { Circle().fill(c).frame(width: 9, height: 9); Text(t) }
+    }
+}
+
+// MARK: - عدّاد بإبرة وخط أخضر على القمة
+
+struct PeakGauge: View {
+    let value: Double?
+    let peak: Double?
+    let atPeak: Bool
+
+    var body: some View {
+        ZStack {
+            Canvas { ctx, size in
+                let cx = size.width / 2, cy = size.height - 16
+                let R = min(size.width / 2 - 20, size.height - 30)
+                let c = CGPoint(x: cx, y: cy)
+                // 0% يسار (180°) ... 100% يمين (0°)
+                func ang(_ v: Double) -> Double { 180 - 180 * min(1, max(0, v)) }
+                func pt(_ v: Double, _ r: Double) -> CGPoint {
+                    let a = ang(v) * .pi / 180
+                    return CGPoint(x: cx + r * cos(a), y: cy - r * sin(a))
+                }
+                // الخلفية الملونة
+                let steps = 40
+                for i in 0..<steps {
+                    let v1 = Double(i) / Double(steps), v2 = Double(i + 1) / Double(steps)
+                    var p = Path()
+                    p.addArc(center: c, radius: R, startAngle: .degrees(-ang(v1)), endAngle: .degrees(-ang(v2)), clockwise: false)
+                    ctx.stroke(p, with: .color(SignalScore.color(v1 + 0.0001).opacity(0.85)), style: StrokeStyle(lineWidth: 16))
+                }
+                // علامات
+                for v in stride(from: 0.0, through: 1.0, by: 0.1) {
+                    var p = Path(); p.move(to: pt(v, R - 14)); p.addLine(to: pt(v, R - 22))
+                    ctx.stroke(p, with: .color(.white.opacity(0.5)), lineWidth: 1.5)
+                }
+                for v in [0.0, 0.5, 1.0] {
+                    ctx.draw(Text("\(Int(v * 100))").font(.system(size: 11)).foregroundColor(.white.opacity(0.6)), at: pt(v, R - 34))
+                }
+                // خط القمة
+                if let pk = peak {
+                    var p = Path(); p.move(to: pt(pk, R - 26)); p.addLine(to: pt(pk, R + 14))
+                    ctx.stroke(p, with: .color(Theme.green), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                    ctx.draw(Text("\(Int(pk * 100))").font(.system(size: 13, weight: .bold)).foregroundColor(Theme.green), at: pt(pk, R + 26))
+                }
+                // الإبرة
+                if let v = value {
+                    let col: Color = atPeak ? Theme.green : .white
+                    var p = Path(); p.move(to: c); p.addLine(to: pt(v, R - 8))
+                    ctx.stroke(p, with: .color(col), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                }
+                ctx.fill(Path(ellipseIn: CGRect(x: cx - 9, y: cy - 9, width: 18, height: 18)), with: .color(atPeak ? Theme.green : Theme.cyan))
+            }
+            VStack {
+                Spacer()
+                Text(value.map { "\(Int($0 * 100))%" } ?? "—")
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundColor(SignalScore.color(value))
+                    .padding(.bottom, 36)
+            }
+        }
+        .environment(\.layoutDirection, .leftToRight)
+        .animation(.easeOut(duration: 0.4), value: value)
     }
 }
