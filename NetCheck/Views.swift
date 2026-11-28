@@ -333,8 +333,29 @@ struct PlayStationView: View {
     private var upnpCard: some View {
         GlassCard(title: "البورتات المفتوحة في الراوتر", icon: "door.left.hand.open") {
             if model.mappings.isEmpty {
-                Text(model.upnpError ?? "اضغط افحص عشان أقرأ البورتات من الراوتر (UPnP).")
-                    .font(.system(size: 14)).foregroundColor(Theme.secondaryText)
+                if router.forwards.isEmpty {
+                    Text("اتصل بالراوتر من تبويب الراوتر، واضغط ↻ في \"بورتات الألعاب\" عشان أقرأ البورتات من الراوتر مباشرة.")
+                        .font(.system(size: 14)).foregroundColor(Theme.secondaryText)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(router.forwards) { f in
+                            let isPS = !psIP.isEmpty && f.ip == psIP
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(f.kind == "sa" ? "\(f.proto) \(f.lan)" : "\(f.proto) \(f.wan) → \(f.ip):\(f.lan)")
+                                        .font(.system(size: 14, weight: .semibold, design: .monospaced)).foregroundColor(.white)
+                                        .environment(\.layoutDirection, .leftToRight)
+                                    Text([f.name, f.kindTitle].filter { !$0.isEmpty }.joined(separator: " • "))
+                                        .font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                                }
+                                Spacer()
+                                if isPS { Image(systemName: "gamecontroller.fill").foregroundColor(Theme.cyan) }
+                            }
+                        }
+                        Text("من الراوتر مباشرة • UPnP: \(router.upnp["UpnpStatus"] == "1" ? "مفعّل" : (router.upnp.isEmpty ? "—" : "مقفل"))")
+                            .font(.footnote).foregroundColor(Theme.secondaryText)
+                    }
+                }
             } else {
                 VStack(spacing: 10) {
                     ForEach(model.mappings) { m in

@@ -452,6 +452,9 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         let lan: String
         let ip: String
         let enabled: Bool
+        var kind = "vs"        // vs = تحويل المنافذ، sa = تطبيقات خاصة، r1
+        var index = 0          // ترتيبه في قائمة الراوتر
+        var kindTitle: String { kind == "sa" ? "تطبيق خاص" : (kind == "r1" ? "R1" : "تحويل منافذ") }
     }
 
     @Published var forwards: [Forward] = []
@@ -463,7 +466,7 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         let json = await withSession { await self.runJS(Self.listForwardsJS, args: [:]) }
         if let data = json.data(using: .utf8),
            let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: String]] {
-            forwards = arr.map { (d: [String: String]) -> Forward in
+            forwards = arr.enumerated().map { (i, d) -> Forward in
                 let proto: String
                 switch d["VirtualServerProtocol"] ?? "" {
                 case "6": proto = "TCP"
@@ -478,10 +481,27 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
                                wan: (d["VirtualServerWanPort"] ?? "") + (wanEnd.map { "-\($0)" } ?? ""),
                                lan: (d["VirtualServerLanPort"] ?? "") + (lanEnd.map { "-\($0)" } ?? ""),
                                ip: d["VirtualServerIPAddress"] ?? "",
-                               enabled: d["VirtualServerStatus"] != "0")
+                               enabled: d["VirtualServerStatus"] != "0", kind: "vs", index: i)
             }
-        } else if json.hasPrefix("ERR") {
+        } else if json.hasPrefix("ERR") && json != "ERR_NOAPI" {
+            forwards = []
             portsStatus = describe(json, success: "")
+        } else {
+            forwards = []
+        }
+        // التطبيقات الخاصة (راوترات ZOWEE وبعض هواوي تحط البورتات هنا)
+        let sa = await runJS(Self.listSpecialJS, args: [:])
+        if let data = sa.data(using: .utf8),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: String]] {
+            forwards += arr.enumerated().map { (i, d) -> Forward in
+                func proto(_ v: String?) -> String { v == "6" ? "TCP" : (v == "17" ? "UDP" : "TCP+UDP") }
+                let a = d["SpecialApplicationStartOpenPort0"] ?? "", b = d["SpecialApplicationEndOpenPort0"] ?? ""
+                let open = a + (b.isEmpty || b == a || b == "0" ? "" : "-\(b)")
+                return Forward(name: d["SpecialApplicationTriggerName"] ?? "",
+                               proto: proto(d["SpecialApplicationOpenProtocol"]),
+                               wan: d["SpecialApplicationTriggerPort"] ?? "", lan: open, ip: "",
+                               enabled: d["SpecialApplicationTriggerStatus"] != "0", kind: "sa", index: i)
+            }
         }
         if case .ok(let d) = await apiGet("/api/security/dmz") { dmz = d }
         if case .ok(let u) = await apiGet("/api/security/upnp") { upnp = u }
@@ -522,7 +542,7 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
             let c = d["cells"] as? [String] ?? []
             return Forward(name: c.first ?? "", proto: c.count > 2 ? c[2] : "",
                            wan: c.count > 1 ? c[1] : "", lan: c.count > 1 ? c[1] : "",
-                           ip: c.count > 3 ? c[3] : "", enabled: true)
+                           ip: c.count > 3 ? c[3] : "", enabled: true, kind: "r1")
         }
     }
 
@@ -592,9 +612,81 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
     func removeNetCheckPorts() async {
         portsStatus = "جاري الحذف..."
         let r = await withSession { await self.runJS(Self.tokenJS + Self.setForwardsJS, args: ["SERVERS": [[String: String]]()]) }
-        portsStatus = describe(r, success: "✅ حذفت البورتات اللي فتحها التطبيق.")
+        _ = await withSession { await self.runJS(Self.tokenJS + Self.deleteSpecialJS, args: ["MODE": "prefix", "PREFIX": "NC_", "INDEX": -1, "NAME": "", "WITHINDEX": false]) }
         await loadPorts()
+        let left = forwards.filter { $0.name.hasPrefix("NC_") }
+        portsStatus = left.isEmpty ? describe(r, success: "✅ حذفت البورتات اللي فتحها التطبيق.") : "⚠️ الراوتر ما حذف \(left.count) بورت. احذفها واحد واحد من القائمة."
     }
+
+    /// يحذف بورت وحدة (بنفس طريقة صفحة الراوتر: يرسل القائمة بدونه) ويتأكد إنه انحذف
+    func deleteForward(_ f: Forward) async {
+        portsStatus = "جاري حذف \(f.name.isEmpty ? f.wan : f.name)..."
+        let js = f.kind == "sa" ? Self.deleteSpecialJS : Self.deleteVirtualJS
+        var r = await withSession { await self.runJS(Self.tokenJS + js, args: ["MODE": "index", "PREFIX": "", "INDEX": f.index, "NAME": f.name, "WITHINDEX": true]) }
+        await loadPorts()
+        var still = forwards.contains { $0.kind == f.kind && $0.name == f.name && $0.wan == f.wan }
+        if still && r == "OK" {
+            // محاولة ثانية بدون أرقام الترتيب (بعض الإصدارات تبيها كذا)
+            let idx = forwards.first { $0.kind == f.kind && $0.name == f.name && $0.wan == f.wan }?.index ?? f.index
+            r = await withSession { await self.runJS(Self.tokenJS + js, args: ["MODE": "index", "PREFIX": "", "INDEX": idx, "NAME": f.name, "WITHINDEX": false]) }
+            await loadPorts()
+            still = forwards.contains { $0.kind == f.kind && $0.name == f.name && $0.wan == f.wan }
+        }
+        if !still { portsStatus = "✅ انحذف \(f.name.isEmpty ? f.wan : f.name) من الراوتر." }
+        else { portsStatus = r == "OK" ? "⚠️ الراوتر قال تم بس البورت ما زال موجود. سجّل لي الحذف من صفحة الراوتر." : describe(r, success: "") }
+    }
+
+    func deleteAllPorts() async {
+        portsStatus = "جاري حذف كل البورتات..."
+        let a = await withSession { await self.runJS(Self.tokenJS + Self.deleteVirtualJS, args: ["MODE": "all", "PREFIX": "", "INDEX": -1, "NAME": "", "WITHINDEX": false]) }
+        let b = await withSession { await self.runJS(Self.tokenJS + Self.deleteSpecialJS, args: ["MODE": "all", "PREFIX": "", "INDEX": -1, "NAME": "", "WITHINDEX": false]) }
+        await loadPorts()
+        portsStatus = forwards.isEmpty ? "✅ حذفت كل البورتات من الراوتر." : "⚠️ بقى \(forwards.count) بورت (\(a), \(b))."
+    }
+
+    static let listSpecialJS = """
+    try {
+      const r = await fetch('/api/security/special-applications', { credentials: 'include', cache: 'no-store' });
+      const doc = new DOMParser().parseFromString(await r.text(), 'text/xml');
+      if (!doc.querySelector('response')) return 'ERR_NOAPI';
+      return JSON.stringify(Array.from(doc.querySelectorAll('LanPorts > LanPort')).map(s => {
+        const o = {}; Array.from(s.children).forEach(c => o[c.tagName] = (c.textContent || '').trim()); return o;
+      }));
+    } catch (e) { return 'ERR_NOAPI'; }
+    """
+
+    /// MODE: index (يحذف وحدة)، prefix (يحذف اللي يبدأ بـ PREFIX)، all (يحذف الكل)
+    static let deleteSpecialJS = """
+    const sdoc = parse(await get('/api/security/special-applications'));
+    const serr = sdoc.querySelector('error code');
+    if (serr) { const c = serr.textContent; return (c === '100003' || c === '125002') ? 'ERR_LOGIN' : 'ERR_READ ' + c; }
+    if (!sdoc.querySelector('response')) return 'ERR_NOAPI';
+    const all = Array.from(sdoc.querySelectorAll('LanPorts > LanPort'));
+    const nameOf = (e) => (e.querySelector('SpecialApplicationTriggerName')?.textContent || '').trim();
+    const keep = all.filter((e, i) => MODE === 'all' ? false : MODE === 'prefix' ? !nameOf(e).startsWith(PREFIX) : !(i === INDEX && (!NAME || nameOf(e) === NAME)));
+    if (keep.length === all.length) return 'OK';
+    const g = (e, t) => (e.querySelector(t)?.textContent || '').trim();
+    const items = keep.map((e, i) => {
+      let x = '<LanPort>' + Array.from(e.children).map(c => `<${c.tagName}>${c.textContent}</${c.tagName}>`).join('');
+      const a = g(e, 'SpecialApplicationStartOpenPort0'), b = g(e, 'SpecialApplicationEndOpenPort0');
+      x += `<SpecialApplicationOpenPort>${b && b !== a ? a + '-' + b : a}</SpecialApplicationOpenPort><index>${i}</index>`;
+      return x + '</LanPort>';
+    });
+    return await post('/api/security/special-applications', '<?xml version="1.0" encoding="UTF-8"?><request><LanPorts>' + items.join('') + '</LanPorts></request>');
+    """
+
+    static let deleteVirtualJS = """
+    const vdoc = parse(await get('/api/security/virtual-servers'));
+    const verr = vdoc.querySelector('error code');
+    if (verr) { const c = verr.textContent; return (c === '100003' || c === '125002') ? 'ERR_LOGIN' : 'ERR_READ ' + c; }
+    if (!vdoc.querySelector('response')) return 'ERR_NOAPI';
+    const all = Array.from(vdoc.querySelectorAll('Server'));
+    const nameOf = (e) => (e.querySelector('VirtualServerIPName')?.textContent || '').trim();
+    const keep = all.filter((e, i) => MODE === 'all' ? false : MODE === 'prefix' ? !nameOf(e).startsWith(PREFIX) : !(i === INDEX && (!NAME || nameOf(e) === NAME)));
+    if (keep.length === all.length) return 'OK';
+    const items = keep.map((e, i) => '<Server>' + Array.from(e.children).filter(c => c.tagName !== 'index').map(c => `<${c.tagName}>${c.textContent}</${c.tagName}>`).join('') + (WITHINDEX ? `<index>${i}</index>` : '') + '</Server>');
+    return await post('/api/security/virtual-servers', '<?xml version="1.0" encoding="UTF-8"?><request><Servers>' + items.join('') + '</Servers></request>');
+    """
 
     func setDMZ(enabled: Bool, ip: String) async {
         if enabled && ip.isEmpty { portsStatus = "⚠️ اكتب IP البلايستيشن أول."; return }

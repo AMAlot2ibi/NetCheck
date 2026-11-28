@@ -236,6 +236,8 @@ struct PortsCard: View {
     }
 
     private var upnpOn: Bool { router.upnp["UpnpStatus"] == "1" }
+    @State private var confirmDelete: RouterController.Forward?
+    @State private var confirmAll = false
 
     var body: some View {
         GlassCard(title: "بورتات الألعاب", icon: "gamecontroller.fill") {
@@ -307,21 +309,53 @@ struct PortsCard: View {
                 Text(s).font(.footnote).foregroundColor(.white)
             }
             if !router.forwards.isEmpty {
-                Text("البورتات المفتوحة في الراوتر").font(.system(size: 13, weight: .semibold)).foregroundColor(.white)
+                HStack {
+                    Text("البورتات المفتوحة في الراوتر (\(router.forwards.count))").font(.system(size: 13, weight: .semibold)).foregroundColor(.white)
+                    Spacer()
+                    if !router.isR1 {
+                        Button("احذف الكل") { confirmAll = true }
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.red)
+                    }
+                }
                 ForEach(router.forwards) { f in
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("\(f.proto) \(f.wan) → \(f.ip):\(f.lan)")
-                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                            .foregroundColor(f.enabled ? .white : Theme.secondaryText)
-                            .environment(\.layoutDirection, .leftToRight)
-                        if !f.name.isEmpty {
-                            Text(f.name).font(.system(size: 11)).foregroundColor(Theme.secondaryText)
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(f.kind == "sa" ? "\(f.proto) \(f.lan)  (تشغيل \(f.wan))" : "\(f.proto) \(f.wan) → \(f.ip):\(f.lan)")
+                                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                .foregroundColor(f.enabled ? .white : Theme.secondaryText)
+                                .environment(\.layoutDirection, .leftToRight)
+                            Text([f.name, f.kindTitle].filter { !$0.isEmpty }.joined(separator: " • "))
+                                .font(.system(size: 11)).foregroundColor(Theme.secondaryText)
+                        }
+                        Spacer()
+                        if !router.isR1 {
+                            Button { confirmDelete = f } label: {
+                                Image(systemName: "trash").foregroundColor(.red).frame(width: 34, height: 34)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("احذف \(f.name)")
                         }
                     }
+                    .padding(8)
+                    .glass(cornerRadius: 12)
                 }
             }
             Text("بورتات Call of Duty من صفحة Activision الرسمية، و MW4 بنفس بورتات أجزاء CoD الأخيرة. إذا ما تحسن نوع NAT جرّب DMZ.")
                 .font(.footnote).foregroundColor(Theme.secondaryText)
+        }
+        .task { if router.forwards.isEmpty && !router.isR1 && router.pageOpened { await router.loadPorts() } }
+        .confirmationDialog("تحذف \(confirmDelete?.name ?? "هالبورت") من الراوتر؟", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), titleVisibility: .visible) {
+            Button("احذف", role: .destructive) {
+                if let f = confirmDelete { Task { await router.deleteForward(f) } }
+            }
+            Button("إلغاء", role: .cancel) {}
+        }
+        .confirmationDialog("تحذف كل البورتات من الراوتر؟", isPresented: $confirmAll, titleVisibility: .visible) {
+            Button("احذف الكل (\(router.forwards.count))", role: .destructive) { Task { await router.deleteAllPorts() } }
+            Button("إلغاء", role: .cancel) {}
+        } message: {
+            Text("يحذف تحويل المنافذ والتطبيقات الخاصة كلها، حتى اللي ما فتحها التطبيق.")
         }
 
     }

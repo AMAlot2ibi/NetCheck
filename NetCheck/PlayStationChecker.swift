@@ -232,7 +232,7 @@ final class PlayStationModel: ObservableObject {
             }
         case .failure(let e):
             upnpError = e.localizedDescription
-            lines.append("⚠️ ما قدرت أقرأ البورتات من الراوتر. فعّل UPnP من إعدادات الراوتر وتأكد من IP الراوتر.")
+            lines.append("ℹ️ ما قدرت أقرأ قائمة UPnP من الجوال. هذا طبيعي حتى لو UPnP شغال: iOS يمنع التطبيقات الموقعة يدويًا من البحث في الشبكة. البورتات المفتوحة تطلع من الراوتر مباشرة تحت.")
         }
         if ps.isEmpty { lines.append("اكتب IP البلايستيشن عشان أفحص بورتاته وأطابقه مع الراوتر.") }
         verdict = lines
