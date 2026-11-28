@@ -119,8 +119,14 @@ private func twoColumns(_ regular: Bool, minimum: CGFloat = 360) -> [GridItem] {
 struct GaugeView: View {
     let value: Double
     let caption: String
+    var maxValue: Double = 1000
 
-    private var fraction: Double { min(log10(max(value, 1)) / 3, 1) }   // 1 → 1000 Mbps
+    private var fraction: Double { min(max(value, 0) / maxValue, 1) }
+
+    private func point(_ f: Double, _ r: CGFloat) -> CGPoint {
+        let a = (135 + 270 * f) * .pi / 180
+        return CGPoint(x: 120 + r * CGFloat(cos(a)), y: 120 + r * CGFloat(sin(a)))
+    }
 
     var body: some View {
         ZStack {
@@ -135,9 +141,28 @@ struct GaugeView: View {
                         style: StrokeStyle(lineWidth: 16, lineCap: .round))
                 .rotationEffect(.degrees(135))
                 .animation(.easeOut(duration: 0.35), value: fraction)
+            Canvas { ctx, _ in
+                for i in 0...20 {
+                    let f = Double(i) / 20
+                    var p = Path()
+                    p.move(to: point(f, i % 5 == 0 ? 96 : 100))
+                    p.addLine(to: point(f, 104))
+                    ctx.stroke(p, with: .color(.white.opacity(i % 5 == 0 ? 0.6 : 0.3)), lineWidth: i % 5 == 0 ? 2 : 1)
+                }
+            }
+            .frame(width: 240, height: 240)
+            ZStack {
+                ForEach(0...4, id: \.self) { i in
+                    Text("\(Int(maxValue * Double(i) / 4))")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundColor(Theme.secondaryText)
+                        .position(point(Double(i) / 4, 80))
+                }
+            }
+            .frame(width: 240, height: 240)
             VStack(spacing: 4) {
-                Text(String(format: "%.0f", value))
-                    .font(.system(size: 60, weight: .bold, design: .rounded))
+                Text(String(format: value >= 100 ? "%.1f" : "%.2f", value))
+                    .font(.system(size: 50, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundColor(.white)
                     .numericTransition()
@@ -177,6 +202,7 @@ struct SpeedView: View {
     @Environment(\.horizontalSizeClass) private var hSize
     @State private var showResults = false
     @State private var showServers = false
+    @AppStorage("gaugeMax") private var gaugeMax = 1000.0
 
     var body: some View {
         ScreenScroll {
@@ -281,7 +307,14 @@ struct SpeedView: View {
 
     private var gaugeCard: some View {
         VStack(spacing: 6) {
-            GaugeView(value: gaugeValue, caption: "Mbps · \(tester.phaseTitle)")
+            GaugeView(value: gaugeValue, caption: "Mbps · \(tester.phase == .upload ? "رفع" : tester.phaseTitle)", maxValue: gaugeMax)
+            Picker("", selection: $gaugeMax) {
+                Text("500").tag(500.0)
+                Text("1000").tag(1000.0)
+                Text("1500").tag(1500.0)
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 260)
             Text(tester.serverLabel ?? (tester.region == .auto ? "Cloudflare (الأقرب)" : "سيرفر \(tester.region.title)"))
                 .font(.system(size: 12))
                 .foregroundColor(Theme.secondaryText)
@@ -311,7 +344,8 @@ struct SpeedView: View {
                     Image(systemName: "stop.fill")
                     Text("إيقاف الاختبار")
                 } else {
-                    Text("ابدأ الاختبار")
+                    Image(systemName: tester.downloadMbps == nil && tester.pingMs == nil ? "play.fill" : "arrow.clockwise")
+                    Text(tester.downloadMbps == nil && tester.pingMs == nil ? "ابدأ الاختبار" : "ابدأ من جديد")
                 }
             }
         }
@@ -637,6 +671,8 @@ struct DNSView: View {
                     }
                 }
             }
+
+            CustomDNSCard(apply: sendToRouter)
 
             CurrentDNSCard()
 
@@ -1324,5 +1360,107 @@ struct SpeedResultsView: View {
         }
         .frame(maxWidth: .infinity)
         .environment(\.layoutDirection, .leftToRight)
+    }
+}
+
+// MARK: - DNS يدوي
+
+struct CustomDNSCard: View {
+    @EnvironmentObject var bench: DNSBenchmark
+    @EnvironmentObject var router: RouterController
+    let apply: (DNSResolver) -> Void
+    @State private var name = ""
+    @State private var primary = ""
+    @State private var secondary = ""
+    @State private var error: String?
+
+    private var rank: Int? {
+        guard let r = bench.customResult else { return nil }
+        return bench.results.firstIndex { $0.resolver == r.resolver }.map { $0 + 1 }
+    }
+
+    var body: some View {
+        GlassCard(title: "أضف DNS يدوي", icon: "plus.circle") {
+            FieldLabel("الاسم (اختياري)")
+            GlassField(placeholder: "مثلًا: DNS ألعاب", text: $name, keyboard: .default)
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    FieldLabel("الأساسي")
+                    GlassField(placeholder: "1.1.1.1", text: $primary)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    FieldLabel("الثانوي")
+                    GlassField(placeholder: "1.0.0.1", text: $secondary)
+                }
+            }
+            Button {
+                hideKeyboard()
+                let p = primary.trimmingCharacters(in: .whitespaces), s2 = secondary.trimmingCharacters(in: .whitespaces)
+                guard DNSBenchmark.validIP(p) else { error = "اكتب عنوان أساسي صحيح مثل 1.1.1.1"; return }
+                guard s2.isEmpty || DNSBenchmark.validIP(s2) else { error = "العنوان الثانوي غلط"; return }
+                error = nil
+                Task { await bench.testCustom(name: name, primary: p, secondary: s2) }
+            } label: {
+                HStack(spacing: 6) {
+                    if bench.customTesting { ProgressView().tint(Theme.base) }
+                    Text(bench.customTesting ? "أختبره..." : "اختبر")
+                }
+            }
+            .buttonStyle(PrimaryGlassButtonStyle())
+            .disabled(bench.customTesting)
+            if let error { Text(error).font(.footnote).foregroundColor(.red) }
+
+            if let r = bench.customResult, !bench.customTesting {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(r.resolver.name).font(.system(size: 17, weight: .bold)).foregroundColor(.white)
+                    if let ms = r.medianMs {
+                        Text(String(format: "%.0f ms • نجاح %.0f%%", ms, r.successRate * 100) + (rank.map { " • ترتيبه \($0) من \(bench.results.count)" } ?? ""))
+                            .font(.system(size: 14)).foregroundColor(.white)
+                        Text(r.successRate >= 0.9 ? (ms < 40 ? "✅ شغال وسريع، تقدر تثبّته." : "✅ شغال، بس فيه أسرع منه في القائمة.") : "⚠️ يرد أحيانًا بس، ما أنصح فيه.")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(r.successRate >= 0.9 ? Theme.green : Theme.orange)
+                    } else {
+                        Text("❌ ما رد. هالعنوان ما يشتغل كـ DNS من شبكتك، لا تثبّته.")
+                            .font(.system(size: 14, weight: .semibold)).foregroundColor(.red)
+                    }
+                    if let ok = bench.customSecondaryOK {
+                        Text(ok ? "الثانوي شغال ✅" : "الثانوي ما رد ❌").font(.footnote).foregroundColor(ok ? Theme.green : .red)
+                    }
+                    if r.medianMs != nil {
+                        Button("ثبّته في الراوتر") { apply(r.resolver) }
+                            .buttonStyle(SecondaryGlassButtonStyle())
+                            .disabled(router.isBusy)
+                    }
+                }
+                .padding(12)
+                .glass(cornerRadius: 16, highlighted: r.medianMs != nil)
+            }
+
+            if !bench.custom.isEmpty {
+                Text("اللي أضفتها").font(.system(size: 13, weight: .semibold)).foregroundColor(.white)
+                ForEach(bench.custom, id: \.self) { c in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(c.name).font(.system(size: 14, weight: .semibold)).foregroundColor(.white)
+                            Text(c.primary + (c.secondary == "—" ? "" : "  " + c.secondary))
+                                .font(.system(size: 12, design: .monospaced)).foregroundColor(Theme.secondaryText)
+                                .environment(\.layoutDirection, .leftToRight)
+                        }
+                        Spacer()
+                        Button { name = c.name; primary = c.primary; secondary = c.secondary == "—" ? "" : c.secondary } label: {
+                            Image(systemName: "arrow.clockwise").foregroundColor(Theme.cyan)
+                        }.buttonStyle(.plain)
+                        Button { apply(c) } label: { Image(systemName: "square.and.arrow.down").foregroundColor(Theme.green) }
+                            .buttonStyle(.plain).padding(.horizontal, 8)
+                        Button { bench.removeCustom(c) } label: { Image(systemName: "trash").foregroundColor(.red) }
+                            .buttonStyle(.plain)
+                    }
+                    .padding(10)
+                    .glass(cornerRadius: 12)
+                }
+            }
+            Text("اللي تضيفه ينحفظ، ويدخل في \"اختبر كل سيرفرات DNS\" مع الباقي.")
+                .font(.footnote).foregroundColor(Theme.secondaryText)
+        }
     }
 }

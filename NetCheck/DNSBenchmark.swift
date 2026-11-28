@@ -1,6 +1,6 @@
 import Foundation
 
-struct DNSResolver: Hashable {
+struct DNSResolver: Hashable, Codable {
     let name: String
     let primary: String
     let secondary: String
@@ -71,6 +71,48 @@ final class DNSBenchmark: ObservableObject {
     @Published var results: [DNSResult] = []
     @Published var isRunning = false
     @Published var progress: Double = 0
+    @Published var custom: [DNSResolver] = {
+        guard let d = UserDefaults.standard.data(forKey: "customDNS") else { return [] }
+        return (try? JSONDecoder().decode([DNSResolver].self, from: d)) ?? []
+    }() {
+        didSet { if let d = try? JSONEncoder().encode(custom) { UserDefaults.standard.set(d, forKey: "customDNS") } }
+    }
+    @Published var customTesting = false
+    @Published var customResult: DNSResult?
+    @Published var customSecondaryOK: Bool?
+
+    static func validIP(_ s: String) -> Bool {
+        let parts = s.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts.allSatisfy { p in Int(p).map { (0...255).contains($0) && String($0) == p } ?? false }
+    }
+
+    /// يختبر DNS كتبته بنفسك ويحطه في الترتيب مع الباقي
+    func testCustom(name: String, primary: String, secondary: String) async {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        let r = DNSResolver(name: n.isEmpty ? "يدوي \(primary)" : n, primary: primary, secondary: secondary.isEmpty ? "—" : secondary)
+        customTesting = true
+        customResult = nil
+        customSecondaryOK = nil
+        let res = await Self.test(r)
+        customResult = res
+        if Self.validIP(secondary) {
+            let id = UInt16.random(in: 1...UInt16.max)
+            let reply = try? await UDP.request(host: secondary, port: 53, payload: DNSPacket.query(id: id, name: "google.com"),
+                                               timeout: 2, accept: { DNSPacket.matches($0, id: id) })
+            customSecondaryOK = reply.map { DNSPacket.isSuccess($0.data) } ?? false
+        }
+        customTesting = false
+        custom.removeAll { $0.primary == r.primary }
+        custom.insert(r, at: 0)
+        results.removeAll { $0.resolver.primary == r.primary && !$0.resolver.isRouter }
+        results.append(res)
+        results.sort(by: Self.rank)
+    }
+
+    func removeCustom(_ r: DNSResolver) {
+        custom.removeAll { $0 == r }
+        results.removeAll { $0.resolver == r }
+    }
 
     func run(gateway: String) async {
         isRunning = true
@@ -79,7 +121,7 @@ final class DNSBenchmark: ObservableObject {
         progress = 0
 
         let router = DNSResolver(name: "الراوتر (DNS مزود الخدمة)", primary: gateway, secondary: "—", isRouter: true)
-        let all = [router] + DNSCatalog.resolvers
+        let all = [router] + DNSCatalog.resolvers + custom.filter { c in !DNSCatalog.resolvers.contains { $0.primary == c.primary } }
         var finished = 0
 
         await withTaskGroup(of: DNSResult.self) { group in
