@@ -66,6 +66,60 @@ enum SpeedRegion: String, CaseIterable, Identifiable {
     }
 }
 
+enum SpeedOperator: String, CaseIterable, Identifiable {
+    case auto, stc, mobily, zain, any
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .auto: return "شبكتي"
+        case .stc: return "STC"
+        case .mobily: return "موبايلي"
+        case .zain: return "زين"
+        case .any: return "الكل"
+        }
+    }
+    var keywords: [String] {
+        switch self {
+        case .stc: return ["stc", "saudi telecom"]
+        case .mobily: return ["mobily", "etihad etisalat"]
+        case .zain: return ["zain"]
+        default: return []
+        }
+    }
+    var searchTerm: String? {
+        switch self {
+        case .stc: return "STC"
+        case .mobily: return "Mobily"
+        case .zain: return "Zain"
+        default: return nil
+        }
+    }
+    static func from(plmn: String?) -> SpeedOperator? {
+        switch plmn {
+        case "42001": return .stc
+        case "42003": return .mobily
+        case "42004": return .zain
+        default: return nil
+        }
+    }
+    static func from(isp: String) -> SpeedOperator? {
+        let l = isp.lowercased()
+        for op in [SpeedOperator.stc, .mobily, .zain] where op.keywords.contains(where: { l.contains($0) }) { return op }
+        return nil
+    }
+}
+
+struct SpeedResult: Codable, Identifiable {
+    var id = UUID()
+    let date: Date
+    let server: String
+    let operatorName: String
+    let ping: Double?
+    let jitter: Double?
+    let down: Double?
+    let up: Double?
+}
+
 struct SpeedServer: Sendable {
     let label: String
     let pingURL: URL
@@ -162,12 +216,15 @@ enum FastCom {
 
 /// سيرفرات الشركات السعودية على شبكة Speedtest (STC، موبايلي، زين...)
 enum OoklaDirectory {
-    struct Entry {
+    struct Entry: Codable, Identifiable, Hashable {
         let url: String
         let host: String?
         let name: String
         let sponsor: String
         let cc: String
+        var distance: Double? = nil
+        var id: String { host ?? url }
+        var label: String { [sponsor, name].filter { !$0.isEmpty }.joined(separator: " · ") }
     }
 
     enum Outcome {
@@ -214,20 +271,55 @@ enum OoklaDirectory {
         return .noneResponded(candidates.count)
     }
 
-    private static func fromJSON(_ terms: [String?]) async -> [Entry] {
+    /// سيرفرات مشغل معيّن مرتبة بالمسافة (الأقرب أول)
+    static func list(op: SpeedOperator, region: SpeedRegion) async -> [Entry] {
+        var raw: [Entry] = []
+        if let term = op.searchTerm {
+            raw = await fromJSON([term], limit: 100)
+            if !region.searchTerms.isEmpty {
+                raw += await fromJSON(region.searchTerms.map { "\(term) \($0)" }, limit: 50)
+            }
+            raw = raw.filter { e in op.keywords.contains { (e.sponsor + " " + e.name).lowercased().contains($0) } }
+        } else {
+            raw = await fromJSON(region.searchTerms.isEmpty ? [nil] : region.searchTerms, limit: 50)
+        }
+        if !region.searchTerms.isEmpty {
+            let terms = region.searchTerms.map { $0.lowercased() }
+            let inRegion = raw.filter { e in terms.contains { e.name.lowercased().contains($0) } }
+            if !inRegion.isEmpty { raw = inRegion }
+        }
+        var seen = Set<String>()
+        return raw.filter { $0.cc == "SA" && seen.insert($0.id).inserted }
+            .sorted { ($0.distance ?? 99_999) < ($1.distance ?? 99_999) }
+    }
+
+    /// الأقرب بالمسافة من اللي يردّون
+    static func nearestWorking(_ entries: [Entry]) async -> (SpeedServer, Entry)? {
+        let candidates = Array(entries.prefix(6))
+        let working: [(SpeedServer, Entry)] = await withTaskGroup(of: (SpeedServer, Entry)?.self) { group in
+            for c in candidates { group.addTask { (await probe(c)).map { ($0.0, c) } } }
+            var out: [(SpeedServer, Entry)] = []
+            for await item in group { if let item { out.append(item) } }
+            return out
+        }
+        return working.min { ($0.1.distance ?? 99_999) < ($1.1.distance ?? 99_999) }
+    }
+
+    private static func fromJSON(_ terms: [String?], limit: Int = 20) async -> [Entry] {
         var out: [Entry] = []
         for term in terms {
-            let q = term.map { "&search=\($0)" } ?? ""
-            guard let url = URL(string: "https://www.speedtest.net/api/js/servers?engine=js&limit=20\(q)") else { continue }
+            let q = term.flatMap { $0.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) }.map { "&search=\($0)" } ?? ""
+            guard let url = URL(string: "https://www.speedtest.net/api/js/servers?engine=js&limit=\(limit)\(q)") else { continue }
             guard let r = try? await URLSession.shared.data(for: request(url, timeout: 8)),
                   let arr = try? JSONSerialization.jsonObject(with: r.0) as? [[String: Any]] else { continue }
             for d in arr {
                 guard let u = d["url"] as? String else { continue }
                 let cc = (d["cc"] as? String ?? "SA").uppercased()
                 if term != nil && cc != "SA" { continue }
+                let dist = (d["distance"] as? Double) ?? (d["distance"] as? Int).map(Double.init) ?? Double(d["distance"] as? String ?? "")
                 out.append(Entry(url: u, host: d["host"] as? String,
                                  name: d["name"] as? String ?? (term ?? ""),
-                                 sponsor: d["sponsor"] as? String ?? "", cc: cc))
+                                 sponsor: d["sponsor"] as? String ?? "", cc: cc, distance: dist))
             }
         }
         return out
@@ -314,7 +406,53 @@ final class SpeedTester: ObservableObject {
     enum Phase: Equatable { case idle, finding, ping, download, upload, done, failed(String) }
 
     @Published var phase: Phase = .idle
-    @Published var region: SpeedRegion = .auto
+    @Published var region: SpeedRegion = SpeedRegion(rawValue: UserDefaults.standard.string(forKey: "speedRegion") ?? "") ?? .auto {
+        didSet { UserDefaults.standard.set(region.rawValue, forKey: "speedRegion"); if oldValue != region { selectedServer = nil; servers = [] } }
+    }
+    @Published var operatorChoice: SpeedOperator = SpeedOperator(rawValue: UserDefaults.standard.string(forKey: "speedOperator") ?? "") ?? .auto {
+        didSet { UserDefaults.standard.set(operatorChoice.rawValue, forKey: "speedOperator"); if oldValue != operatorChoice { selectedServer = nil; servers = [] } }
+    }
+    @Published var detectedOperator: SpeedOperator?
+    @Published var servers: [OoklaDirectory.Entry] = []
+    @Published var loadingServers = false
+    @Published var selectedServer: OoklaDirectory.Entry? = {
+        guard let d = UserDefaults.standard.data(forKey: "speedServer") else { return nil }
+        return try? JSONDecoder().decode(OoklaDirectory.Entry.self, from: d)
+    }() {
+        didSet {
+            if let s = selectedServer, let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: "speedServer") }
+            else { UserDefaults.standard.removeObject(forKey: "speedServer") }
+        }
+    }
+    @Published var results: [SpeedResult] = {
+        guard let d = UserDefaults.standard.data(forKey: "speedResults") else { return [] }
+        return (try? JSONDecoder().decode([SpeedResult].self, from: d)) ?? []
+    }() {
+        didSet { if let d = try? JSONEncoder().encode(results) { UserDefaults.standard.set(d, forKey: "speedResults") } }
+    }
+
+    /// المشغل الفعلي (تلقائي = شبكتك)
+    var effectiveOperator: SpeedOperator {
+        operatorChoice == .auto ? (detectedOperator ?? .any) : operatorChoice
+    }
+
+    func detectOperator(plmn: String?) async {
+        if let op = SpeedOperator.from(plmn: plmn) { detectedOperator = op; return }
+        guard detectedOperator == nil, let url = URL(string: "https://ipwho.is/"),
+              let (data, _) = try? await URLSession.shared.data(from: url),
+              let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        let conn = d["connection"] as? [String: Any]
+        let isp = [conn?["isp"], conn?["org"]].compactMap { $0 as? String }.joined(separator: " ")
+        detectedOperator = SpeedOperator.from(isp: isp)
+    }
+
+    func loadServers() async {
+        loadingServers = true
+        servers = await OoklaDirectory.list(op: effectiveOperator, region: region)
+        loadingServers = false
+    }
+
+    func deleteResult(_ r: SpeedResult) { results.removeAll { $0.id == r.id } }
     @Published var serverLabel: String?
     @Published var notice: String?
     @Published var pingMs: Double?
@@ -366,6 +504,10 @@ final class SpeedTester: ObservableObject {
             phase = .upload
             uploadMbps = try await measureTransfer(upload: true, server: server)
             phase = .done
+            results.insert(SpeedResult(date: Date(), server: server.label,
+                                       operatorName: effectiveOperator == .any ? "" : effectiveOperator.title,
+                                       ping: pingMs, jitter: jitterMs, down: downloadMbps, up: uploadMbps), at: 0)
+            if results.count > 200 { results.removeLast(results.count - 200) }
         } catch {
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
                 phase = .idle
@@ -380,6 +522,24 @@ final class SpeedTester: ObservableObject {
 
     /// الترتيب: سيرفرات Speedtest في المدينة ← سيرفر نتفلكس في نفس المدينة ← Cloudflare
     private func resolveServer() async -> SpeedServer {
+        // سيرفر اخترته بنفسك
+        if let sel = selectedServer {
+            serverLabel = "أجرب \(sel.label)..."
+            if let hit = await OoklaDirectory.probe(sel) { return hit.0 }
+            notice = "السيرفر اللي اخترته (\(sel.label)) ما ردّ، اخترت الأقرب بداله."
+        }
+        // أقرب سيرفر للمشغل بالمسافة
+        let op = effectiveOperator
+        if op != .any {
+            serverLabel = "يدور أقرب سيرفر \(op.title)..."
+            if servers.isEmpty { await loadServers() }
+            if let hit = await OoklaDirectory.nearestWorking(servers) {
+                let srv = hit.0, e = hit.1
+                return SpeedServer(label: e.label + (e.distance.map { String(format: " · %.0f كم", $0) } ?? ""),
+                                   pingURL: srv.pingURL, downloadURL: srv.downloadURL, uploadURL: srv.uploadURL)
+            }
+            notice = "ما لقيت سيرفر \(op.title) يرد، قست على أقرب سيرفر ثاني."
+        }
         if region == .auto {
             if case .found(let s) = await OoklaDirectory.nearest() { return s }
             if let f = await FastCom.server(preferCities: []) { return f.0 }

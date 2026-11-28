@@ -173,13 +173,30 @@ struct RegionPicker: View {
 
 struct SpeedView: View {
     @EnvironmentObject var tester: SpeedTester
+    @EnvironmentObject var router: RouterController
     @Environment(\.horizontalSizeClass) private var hSize
+    @State private var showResults = false
+    @State private var showServers = false
 
     var body: some View {
         ScreenScroll {
-            ScreenHeader(title: "فحص الشبكة", subtitle: "أهلًا") { ConnectionPill() }
+            ScreenHeader(title: "فحص الشبكة", subtitle: "أهلًا") {
+                HStack(spacing: 8) {
+                    ConnectionPill()
+                    Button { showResults = true } label: {
+                        Label("النتائج", systemImage: "clock.arrow.circlepath")
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .buttonStyle(SecondaryGlassButtonStyle())
+                }
+            }
+            operatorPicker
+                .disabled(tester.isRunning)
             RegionPicker(selection: $tester.region)
                 .disabled(tester.isRunning)
+            serverRow
 
             if hSize == .regular {
                 HStack(alignment: .top, spacing: 16) {
@@ -205,6 +222,52 @@ struct SpeedView: View {
                 .font(.footnote)
                 .foregroundColor(Theme.secondaryText)
         }
+        .task { await tester.detectOperator(plmn: router.plmnNumeric) }
+        .onChange(of: router.plmnNumeric) { p in Task { await tester.detectOperator(plmn: p) } }
+        .sheet(isPresented: $showResults) { SpeedResultsView().environmentObject(tester) }
+        .sheet(isPresented: $showServers) { SpeedServersView().environmentObject(tester) }
+    }
+
+    private var operatorPicker: some View {
+        HStack(spacing: 8) {
+            ForEach([SpeedOperator.auto, .stc, .mobily, .zain]) { op in
+                let on = tester.operatorChoice == op
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) { tester.operatorChoice = op }
+                } label: {
+                    VStack(spacing: 1) {
+                        Text(op.title).font(.system(size: 14, weight: on ? .semibold : .regular))
+                        if op == .auto, let d = tester.detectedOperator {
+                            Text(d.title).font(.system(size: 10)).foregroundColor(Theme.mint)
+                        }
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .glass(cornerRadius: 14, highlighted: on)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var serverRow: some View {
+        Button { showServers = true } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "server.rack").foregroundColor(Theme.cyan)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("السيرفر").font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                    Text(tester.selectedServer.map { $0.label + ($0.distance.map { String(format: " · %.0f كم", $0) } ?? "") }
+                         ?? (tester.effectiveOperator == .any ? "الأقرب تلقائي" : "أقرب سيرفر \(tester.effectiveOperator.title) تلقائي"))
+                        .font(.system(size: 15, weight: .semibold)).foregroundColor(.white).lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.left").foregroundColor(Theme.secondaryText)
+            }
+            .padding(14)
+            .glass(cornerRadius: 18)
+        }
+        .buttonStyle(.plain)
+        .disabled(tester.isRunning)
     }
 
     private var gaugeValue: Double {
@@ -1102,5 +1165,134 @@ struct RouterAdvancedView: View {
             Button("أعد تشغيل الراوتر") { confirmReboot = true }
                 .buttonStyle(SecondaryGlassButtonStyle())
         }
+    }
+}
+
+// MARK: - قائمة سيرفرات المشغل
+
+struct SpeedServersView: View {
+    @EnvironmentObject var tester: SpeedTester
+    @Environment(\.presentationMode) private var presentationMode
+
+    var body: some View {
+        ZStack {
+            GlassBackground()
+            ScreenScroll {
+                ScreenHeader(title: "السيرفرات", subtitle: tester.effectiveOperator == .any ? "كل الشبكات" : "سيرفرات \(tester.effectiveOperator.title) • الأقرب أول") {
+                    Button("تم") { presentationMode.wrappedValue.dismiss() }.buttonStyle(SecondaryGlassButtonStyle())
+                }
+                Button {
+                    tester.selectedServer = nil
+                    presentationMode.wrappedValue.dismiss()
+                } label: {
+                    row(title: "الأقرب تلقائي", sub: "يجرب أقرب السيرفرات بالمسافة ويختار أقرب واحد يرد", on: tester.selectedServer == nil)
+                }
+                .buttonStyle(.plain)
+
+                if tester.loadingServers {
+                    ProgressView().tint(.white).frame(maxWidth: .infinity)
+                } else if tester.servers.isEmpty {
+                    Text("ما لقيت سيرفرات. جرب مدينة ثانية أو \"الكل\".").font(.footnote).foregroundColor(Theme.secondaryText)
+                }
+                ForEach(tester.servers) { e in
+                    Button {
+                        tester.selectedServer = e
+                        presentationMode.wrappedValue.dismiss()
+                    } label: {
+                        row(title: e.label, sub: e.distance.map { String(format: "%.0f كم عنك", $0) } ?? "", on: tester.selectedServer?.id == e.id)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button("حدّث القائمة") { Task { await tester.loadServers() } }
+                    .buttonStyle(SecondaryGlassButtonStyle())
+            }
+        }
+        .preferredColorScheme(.dark)
+        .environment(\.layoutDirection, .rightToLeft)
+        .task { if tester.servers.isEmpty { await tester.loadServers() } }
+    }
+
+    private func row(title: String, sub: String, on: Bool) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 22))
+                .foregroundColor(on ? Theme.mint : Theme.secondaryText)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
+                if !sub.isEmpty { Text(sub).font(.system(size: 12)).foregroundColor(Theme.secondaryText) }
+            }
+            Spacer()
+        }
+        .padding(12)
+        .glass(cornerRadius: 16, highlighted: on)
+    }
+}
+
+// MARK: - النتائج المحفوظة
+
+struct SpeedResultsView: View {
+    @EnvironmentObject var tester: SpeedTester
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var confirmClear = false
+
+    private static let df: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ar")
+        f.dateStyle = .medium
+        f.timeStyle = .short
+        return f
+    }()
+
+    var body: some View {
+        ZStack {
+            GlassBackground()
+            ScreenScroll {
+                ScreenHeader(title: "النتائج", subtitle: "\(tester.results.count) اختبار محفوظ") {
+                    Button("تم") { presentationMode.wrappedValue.dismiss() }.buttonStyle(SecondaryGlassButtonStyle())
+                }
+                if tester.results.isEmpty {
+                    Text("ما فيه نتائج للحين. كل اختبار يخلص ينحفظ هنا.").font(.footnote).foregroundColor(Theme.secondaryText)
+                }
+                ForEach(tester.results) { r in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text(Self.df.string(from: r.date)).font(.system(size: 13, weight: .semibold)).foregroundColor(.white)
+                            Spacer()
+                            Button { tester.deleteResult(r) } label: { Image(systemName: "trash").foregroundColor(.red) }
+                                .buttonStyle(.plain)
+                        }
+                        Text(([r.operatorName, r.server].filter { !$0.isEmpty }).joined(separator: " • "))
+                            .font(.system(size: 12)).foregroundColor(Theme.secondaryText).lineLimit(1)
+                        HStack(spacing: 8) {
+                            stat("arrow.down", r.down.map { String(format: "%.1f", $0) }, "Mbps", Theme.cyan)
+                            stat("arrow.up", r.up.map { String(format: "%.1f", $0) }, "Mbps", Theme.purple)
+                            stat("bolt.fill", r.ping.map { String(format: "%.0f", $0) }, "ms", Theme.orange)
+                            stat("waveform.path", r.jitter.map { String(format: "%.0f", $0) }, "ms", Theme.mint)
+                        }
+                    }
+                    .padding(14)
+                    .glass(cornerRadius: 18)
+                }
+                if !tester.results.isEmpty {
+                    Button("امسح كل النتائج") { confirmClear = true }
+                        .buttonStyle(SecondaryGlassButtonStyle())
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .environment(\.layoutDirection, .rightToLeft)
+        .confirmationDialog("تمسح كل النتائج؟", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("امسح", role: .destructive) { tester.results = [] }
+            Button("إلغاء", role: .cancel) {}
+        }
+    }
+
+    private func stat(_ icon: String, _ v: String?, _ unit: String, _ c: Color) -> some View {
+        VStack(spacing: 2) {
+            Image(systemName: icon).font(.system(size: 12)).foregroundColor(c)
+            Text(v ?? "—").font(.system(size: 16, weight: .bold, design: .rounded)).foregroundColor(.white)
+            Text(unit).font(.system(size: 10)).foregroundColor(Theme.secondaryText)
+        }
+        .frame(maxWidth: .infinity)
+        .environment(\.layoutDirection, .leftToRight)
     }
 }

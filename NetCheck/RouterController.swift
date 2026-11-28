@@ -2,11 +2,18 @@ import SwiftUI
 import WebKit
 import UIKit
 import Security
+import CryptoKit
+import CommonCrypto
 
 /// يفتح صفحة الراوتر داخل التطبيق، وبعد ما تسجل دخول يقدر يثبت الـ DNS
 @MainActor
 final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
-    @Published var selectedTab = 0
+    @Published var selectedTab = UserDefaults.standard.integer(forKey: "lastTab") {
+        didSet { UserDefaults.standard.set(selectedTab, forKey: "lastTab") }
+    }
+    @Published var connected = false
+    @Published var connectStep: String?
+    @Published var loginError: String?
     @Published var status: String?
     @Published var isBusy = false
     @Published var isLoading = false
@@ -202,21 +209,24 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         webView.loadHTMLString("", baseURL: nil)
         pageOpened = false
         autoLoginAllowed = false
+        connected = false
     }
 
     /// زر "اتصال": يفتح صفحة الراوتر ويسجل دخول بالباسورد المحفوظ
     func connect() async -> Bool {
         autoLoginAllowed = true
-        open(ip: routerIP)
+        loginError = nil
+        connectStep = "أفتح الراوتر..."
+        defer { connectStep = nil }
+        if !pageIsRouter() { open(ip: routerIP) }
         // راوتر بدون باسورد (مثل NetDuma R1): نفتح الصفحة ونعتبره متصل
         if Keychain.get("routerPassword")?.isEmpty ?? true {
-            for _ in 0..<40 {
-                if pageIsRouter() && !webView.isLoading { break }
-                try? await Task.sleep(nanoseconds: 300_000_000)
-            }
-            return pageIsRouter()
+            await ensurePageLoaded()
+            connected = pageIsRouter()
+            return connected
         }
-        return await ensureLoggedIn()
+        connected = await ensureLoggedIn()
+        return connected
     }
 
     var routerIP: String {
@@ -252,10 +262,16 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
 
     func ensurePageLoaded() async {
         if !pageIsRouter() { open(ip: routerIP) }
-        // ننتظر لين تخلص الصفحة (حد أقصى 12 ثانية)
-        for _ in 0..<40 {
-            if pageIsRouter() && !webView.isLoading { break }
-            try? await Task.sleep(nanoseconds: 300_000_000)
+        // ننتظر لين يجهز هيكل الصفحة بس (ما ننتظر كل الصور والملفات) — حد أقصى 12 ثانية
+        for i in 0..<80 {
+            if pageIsRouter() {
+                if !webView.isLoading { break }
+                if i % 2 == 1 {
+                    let st = await runJS("return document.readyState;", args: [:])
+                    if st == "interactive" || st == "complete" { break }
+                }
+            }
+            try? await Task.sleep(nanoseconds: 150_000_000)
         }
     }
 
@@ -267,9 +283,23 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
 
     func ensureLoggedIn() async -> Bool {
         autoLoginAllowed = true
+        await ensurePageLoaded()
         if await isLoggedIn() { return true }
         guard let pw = Keychain.get("routerPassword"), !pw.isEmpty else { return false }
-        await ensurePageLoaded()
+        // الطريقة السريعة: نفس دخول صفحة هواوي/ZOWEE (challenge_login + authentication_login)
+        if profile == .huawei {
+            connectStep = "أسجل دخول..."
+            switch await scramLogin(user: routerUser, password: pw) {
+            case .ok:
+                if await isLoggedIn() { return true }
+            case .wrongPassword(let code):
+                loginError = "⚠️ الباسورد غلط (\(code)). وقفت عشان الراوتر ما يقفل الحساب. صحّح الباسورد واضغط حفظ."
+                return false
+            case .unsupported:
+                break
+            }
+        }
+        connectStep = "أسجل دخول من الصفحة..."
         for _ in 0..<6 {
             let r = await runJS(Self.autoLoginJS, args: ["U": routerUser, "P": pw])
             if r == "CLICKED" || r == "ENTER" {
@@ -282,6 +312,83 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
             }
         }
         return await isLoggedIn()
+    }
+
+    // MARK: دخول SCRAM (نفس طريقة صفحة الراوتر)
+
+    enum ScramResult { case ok, wrongPassword(String), unsupported }
+
+    static let scramChallengeJS = """
+    const parse = (t) => new DOMParser().parseFromString(t, 'text/xml');
+    const get = async (u) => (await fetch(u, { credentials: 'include', cache: 'no-store' })).text();
+    let tok = '';
+    try { tok = (parse(await get('/api/webserver/token')).querySelector('token')?.textContent || '').slice(-32); } catch (e) {}
+    if (!tok) { try { tok = parse(await get('/api/webserver/SesTokInfo')).querySelector('TokInfo')?.textContent || ''; } catch (e) {} }
+    try {
+      const r = await fetch('/api/user/challenge_login', { method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', '__RequestVerificationToken': tok },
+        body: '<?xml version="1.0" encoding="UTF-8"?><request><username>' + U + '</username><firstnonce>' + NONCE + '</firstnonce><mode>1</mode></request>' });
+      const d = parse(await r.text());
+      const code = d.querySelector('error code')?.textContent;
+      if (code) return JSON.stringify({ error: code });
+      const g = (n) => d.querySelector(n)?.textContent || '';
+      const t2 = (r.headers.get('__RequestVerificationToken') || '').split('#')[0];
+      return JSON.stringify({ salt: g('salt'), iterations: g('iterations'), servernonce: g('servernonce'), token: t2 || tok });
+    } catch (e) { return JSON.stringify({ error: 'js' }); }
+    """
+
+    static let scramFinalJS = """
+    try {
+      const r = await fetch('/api/user/authentication_login', { method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', '__RequestVerificationToken': TOK },
+        body: '<?xml version="1.0" encoding="UTF-8"?><request><clientproof>' + PROOF + '</clientproof><finalnonce>' + FINAL + '</finalnonce></request>' });
+      const t = await r.text();
+      if (t.includes('<error>')) return 'ERR ' + (new DOMParser().parseFromString(t, 'text/xml').querySelector('error code')?.textContent || '');
+      return 'OK';
+    } catch (e) { return 'ERR js'; }
+    """
+
+    func scramLogin(user: String, password: String) async -> ScramResult {
+        var nonceBytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, 32, &nonceBytes)
+        let nonce = nonceBytes.map { String(format: "%02x", $0) }.joined()
+        let safeUser = user.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+        let json = await runJS(Self.scramChallengeJS, args: ["U": safeUser, "NONCE": nonce])
+        guard let data = json.data(using: .utf8), let d = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return .unsupported }
+        if let e = d["error"] {
+            // 108006/108007 باسورد غلط، 108003 الحساب مقفول مؤقتًا
+            return ["108006", "108007", "108003", "108010"].contains(e) ? .wrongPassword(e) : .unsupported
+        }
+        guard let salt = d["salt"], let iter = Int(d["iterations"] ?? ""), let server = d["servernonce"], !salt.isEmpty, !server.isEmpty,
+              let proof = Self.scramProof(password: password, saltHex: salt, iterations: iter, first: nonce, final: server) else { return .unsupported }
+        let r = await runJS(Self.scramFinalJS, args: ["PROOF": proof, "FINAL": server, "TOK": d["token"] ?? ""])
+        if r == "OK" { return .ok }
+        let code = r.replacingOccurrences(of: "ERR ", with: "")
+        return ["108006", "108007", "108003", "108010"].contains(code) ? .wrongPassword(code) : .unsupported
+    }
+
+    static func scramProof(password: String, saltHex: String, iterations: Int, first: String, final: String) -> String? {
+        var salt = [UInt8]()
+        var idx = saltHex.startIndex
+        while idx < saltHex.endIndex {
+            let next = saltHex.index(idx, offsetBy: 2, limitedBy: saltHex.endIndex) ?? saltHex.endIndex
+            guard let b = UInt8(saltHex[idx..<next], radix: 16) else { return nil }
+            salt.append(b); idx = next
+        }
+        let pw = Array(password.utf8)
+        var derived = [UInt8](repeating: 0, count: 32)
+        let st = pw.withUnsafeBufferPointer { pp in
+            pp.baseAddress!.withMemoryRebound(to: Int8.self, capacity: pw.count) { cp in
+                CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), cp, pw.count, salt, salt.count,
+                                     CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), UInt32(iterations), &derived, 32)
+            }
+        }
+        guard st == kCCSuccess else { return nil }
+        let clientKey = Data(HMAC<SHA256>.authenticationCode(for: Data(derived), using: SymmetricKey(data: Data("Client Key".utf8))))
+        let storedKey = Data(SHA256.hash(data: clientKey))
+        let auth = first + "," + final + "," + final
+        let sig = Data(HMAC<SHA256>.authenticationCode(for: storedKey, using: SymmetricKey(data: Data(auth.utf8))))
+        return zip(clientKey, sig).map { String(format: "%02x", $0 ^ $1) }.joined()
     }
 
     private func autoFillAfterLoad() async {

@@ -8,104 +8,109 @@ struct RouterCredentialsCard: View {
     @AppStorage("routerIP") private var routerIP = "192.168.8.1"
     @AppStorage("routerUser") private var routerUser = "admin"
     @State private var password = ""
-    @State private var expanded = false
     @State private var message: String?
     @State private var working = false
 
     var body: some View {
         GlassCard {
-            Button {
-                withAnimation(.easeInOut(duration: 0.25)) { expanded.toggle() }
-            } label: {
-                HStack {
-                    Image(systemName: "key.fill").foregroundColor(Theme.cyan)
-                    Text("بيانات الراوتر").font(.system(size: 16, weight: .semibold))
-                    Spacer()
-                    if router.hasSavedPassword {
-                        Text("محفوظ").font(.system(size: 12, weight: .semibold)).foregroundColor(Theme.green)
-                    }
-                    Image(systemName: "chevron.down").rotationEffect(.degrees(isOpen ? 180 : 0))
+            HStack {
+                Image(systemName: "wifi.router.fill").foregroundColor(Theme.cyan)
+                Text("الراوتر").font(.system(size: 16, weight: .semibold))
+                Spacer()
+                HStack(spacing: 6) {
+                    Circle().fill(router.connected ? Theme.green : (working ? Theme.orange : Color.white.opacity(0.3)))
+                        .frame(width: 9, height: 9)
+                    Text(router.connected ? "متصل" : (working ? (router.connectStep ?? "جاري الاتصال...") : "غير متصل"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(router.connected ? Theme.green : Theme.secondaryText)
                 }
-                .foregroundColor(.white)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .foregroundColor(.white)
 
-            if isOpen {
-                FieldLabel("IP الراوتر")
-                GlassField(placeholder: "192.168.8.1", text: $routerIP)
-                HStack(spacing: 8) {
-                    ForEach(RouterController.RouterProfile.allCases) { p in
-                        Button {
-                            password = ""
-                            router.switchProfile(p)
-                            message = router.hasSavedPassword ? "رجّعت بيانات \(p.title) المحفوظة. اضغط اتصال لما تبي." : "اكتب باسورد \(p.title) واضغط حفظ."
-                        } label: {
-                            Text(p.title)
-                                .font(.system(size: 14, weight: router.profile == p ? .bold : .regular))
-                                .foregroundColor(.white)
-                                .frame(maxWidth: .infinity, minHeight: 40)
-                                .glassCapsule(highlighted: router.profile == p)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                FieldLabel("اسم المستخدم (غالبًا admin)")
-                GlassField(placeholder: "admin", text: $routerUser, keyboard: .asciiCapable)
-                FieldLabel(router.profile == .netdumaR1 ? "الباسورد (اتركه فاضي إذا الـ R1 ما يطلب)" : "الباسورد")
-                GlassSecureField(placeholder: router.hasSavedPassword ? "•••••• محفوظ" : "باسورد صفحة الراوتر", text: $password)
-
-                HStack(spacing: 8) {
-                    Button("حفظ") { save() }
-                        .buttonStyle(SecondaryGlassButtonStyle())
-                        .disabled(working)
+            HStack(spacing: 8) {
+                ForEach(RouterController.RouterProfile.allCases) { p in
                     Button {
-                        connect()
+                        guard router.profile != p else { return }
+                        password = ""
+                        router.switchProfile(p)
+                        message = router.hasSavedPassword || p == .netdumaR1 ? nil : "اكتب باسورد \(p.title) واضغط اتصال."
                     } label: {
-                        HStack(spacing: 6) {
-                            if working { ProgressView().tint(Theme.base) }
-                            Text("اتصال")
-                        }
+                        Text(p.title)
+                            .font(.system(size: 14, weight: router.profile == p ? .bold : .regular))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .glassCapsule(highlighted: router.profile == p)
                     }
-                    .buttonStyle(PrimaryGlassButtonStyle())
+                    .buttonStyle(.plain)
+                }
+            }
+
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    FieldLabel("IP")
+                    GlassField(placeholder: router.profile.defaultIP, text: $routerIP)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    FieldLabel("المستخدم")
+                    GlassField(placeholder: "admin", text: $routerUser, keyboard: .asciiCapable)
+                }
+            }
+            FieldLabel(router.profile == .netdumaR1 ? "الباسورد (اتركه فاضي إذا الـ R1 ما يطلب)" : "الباسورد")
+            GlassSecureField(placeholder: router.hasSavedPassword ? "•••••• محفوظ" : "باسورد صفحة الراوتر", text: $password)
+
+            HStack(spacing: 8) {
+                Button {
+                    connect()
+                } label: {
+                    HStack(spacing: 6) {
+                        if working { ProgressView().tint(Theme.base) }
+                        Text(router.connected ? "إعادة الاتصال" : "اتصال")
+                    }
+                }
+                .buttonStyle(PrimaryGlassButtonStyle())
+                .disabled(working)
+                Button("حفظ") { save() }
+                    .buttonStyle(SecondaryGlassButtonStyle())
                     .disabled(working)
-                    if router.hasSavedPassword {
-                        Button("امسح الباسورد") { router.forgetPassword(); message = "انمسح الباسورد." }
-                            .buttonStyle(SecondaryGlassButtonStyle())
-                    }
+                if router.hasSavedPassword {
+                    Button { router.forgetPassword(); message = "انمسح الباسورد." } label: { Image(systemName: "trash") }
+                        .buttonStyle(SecondaryGlassButtonStyle())
+                        .accessibilityLabel("امسح الباسورد")
                 }
-                if let message {
-                    Text(message).font(.footnote).foregroundColor(.white)
-                }
-                Text("الباسورد ينحفظ في Keychain داخل جوالك بس، والتطبيق يستخدمه يسجل دخول تلقائي ويثبت الإعدادات بدون ما تفتح الصفحة.")
-                    .font(.footnote).foregroundColor(Theme.secondaryText)
+            }
+            if let e = router.loginError {
+                Text(e).font(.footnote).foregroundColor(Theme.orange)
+            } else if let message {
+                Text(message).font(.footnote).foregroundColor(.white)
             }
         }
     }
-
-    private var isOpen: Bool { expanded || !router.hasSavedPassword }
 
     private func save() {
         hideKeyboard()
         router.saveCredentials(ip: routerIP, user: routerUser, password: password)
         password = ""
-        message = "✅ انحفظت بيانات \(router.profile.title). اضغط اتصال لما تبي تدخل."
+        router.loginError = nil
+        message = "✅ انحفظت بيانات \(router.profile.title)."
     }
 
     private func connect() {
         hideKeyboard()
         if !password.isEmpty { router.saveCredentials(ip: routerIP, user: routerUser, password: password); password = "" }
+        else { router.saveCredentials(ip: routerIP, user: routerUser, password: "") }
         working = true
-        message = "جاري الاتصال وتسجيل الدخول..."
+        message = nil
         Task {
+            let started = Date()
             let ok = await router.connect()
             working = false
+            let secs = String(format: "%.1f", Date().timeIntervalSince(started))
+            if router.loginError != nil { return }
             if router.hasSavedPassword {
-                message = ok ? "✅ تم الاتصال وتسجيل الدخول." : "⚠️ انفتحت الصفحة بس ما قدرت أسجل دخول تلقائي. تأكد من الباسورد، أو سجّل من صفحة الراوتر."
+                message = ok ? "✅ تم الاتصال وتسجيل الدخول (\(secs) ث)." : "⚠️ وصلت للراوتر بس ما قدرت أسجل دخول. تأكد من الباسورد."
             } else {
-                message = ok ? "✅ تم الاتصال بـ \(router.profile.title) (بدون باسورد)." : "⚠️ ما قدرت أوصل لـ \(router.routerIP). تأكد إنك على واي فاي الجهاز."
+                message = ok ? "✅ تم الاتصال بـ \(router.profile.title) (\(secs) ث)." : "⚠️ ما قدرت أوصل لـ \(router.routerIP). تأكد إنك على واي فاي الجهاز."
             }
-            if ok { withAnimation { expanded = false } }
         }
     }
 }

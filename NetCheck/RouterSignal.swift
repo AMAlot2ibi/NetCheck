@@ -6,7 +6,7 @@ import UIKit
 struct RouterSignalView: View {
     @EnvironmentObject var router: RouterController
     @Environment(\.presentationMode) private var presentationMode
-    @State private var tab = 0
+    @AppStorage("signalTab") private var tab = 0
 
     private let tabs: [(String, String)] = [("إشارة الراوتر", "antenna.radiowaves.left.and.right"),
                                             ("دمج الترددات", "square.3.layers.3d")]
@@ -562,10 +562,34 @@ struct BandsTab: View {
     @State private var confirmUnlock = false
     @State private var openChannel: HeardChannel?
     @State private var lastRead = Date()
+    @AppStorage("bandsAutoApply") private var autoApply = true
+    @State private var pending: Task<Void, Never>?
 
     private var lockedNR: Set<Int> { router.lockNR?.mode == "3" ? Set(router.lockNR?.bands ?? []) : [] }
     private var lockedLTE: Set<Int> { router.lockLTE?.mode == "3" ? Set(router.lockLTE?.bands ?? []) : [] }
-    private var applied: Bool { !selLTE.isEmpty && selLTE == lockedLTE && selNR == lockedNR }
+
+    /// الراوتر على "كل الباندات" = تلقائي
+    private var lteAuto: Bool {
+        let all = Set(router.supportedLTEBands.isEmpty ? RouterBands.common : router.supportedLTEBands)
+        return lockedLTE.isEmpty || lockedLTE.isSuperset(of: all) || lockedLTE.count >= 8
+    }
+    private var nrAuto: Bool { lockedNR.isEmpty || lockedNR.isSuperset(of: Set(RouterBands.nrCommon)) || lockedNR.count >= 6 }
+    private var autoMode: Bool { lteAuto && nrAuto }
+
+    /// الباندات اللي الراوتر شغال عليها الحين
+    private var activeLTE: Set<Int> {
+        var s = Set(BandEntry.parse(router.signal["band"] ?? "").filter { !$0.nr }.compactMap { Int($0.number) })
+        if s.isEmpty, let b = router.signal["band"].flatMap({ Int($0.filter(\.isNumber)) }), b < 100 { s.insert(b) }
+        return s
+    }
+    private var activeNR: Set<Int> {
+        Set(BandEntry.parse(router.signal["band"] ?? "").filter(\.nr).compactMap { Int($0.number) } + router.nrSecCells.compactMap { Int($0.number) })
+    }
+
+    private var applied: Bool {
+        guard !selLTE.isEmpty else { return false }
+        return !lteAuto && selLTE == lockedLTE && (nrAuto ? selNR.isEmpty || selNR == activeNR : selNR == lockedNR)
+    }
 
     // القنوات اللي يسمعها المودم: الحالية + الجيران
     private var channels: [HeardChannel] {
@@ -624,6 +648,21 @@ struct BandsTab: View {
                 Button("تم", action: close).buttonStyle(SecondaryGlassButtonStyle())
             }
 
+            Toggle(isOn: $autoApply) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("طبّق على الراوتر مباشرة").font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
+                    Text("بعد ثانيتين من آخر اختيار، ويقطع النت ثواني وهو يتصل").font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                }
+            }
+            .tint(Theme.mint)
+            .padding(14)
+            .glass(cornerRadius: 18)
+
+            if autoMode {
+                Label("الراوتر الحين على الاختيار التلقائي. الصح على الترددات اللي متصل عليها.", systemImage: "info.circle")
+                    .font(.footnote).foregroundColor(Theme.mint)
+            }
+
             header("ترددات الجيل الخامس (5G NR)", "اختر ترددات 5G تندمج مع شبكة 4G (وضع NSA)", "bolt.fill")
             GlassCard { bandList(BandInfo.nrList, sel: $selNR) }
 
@@ -652,7 +691,8 @@ struct BandsTab: View {
             }
 
             Button { if !applied { confirmApply = true } } label: {
-                Label(applied ? "مثبّت في الراوتر" : "ثبّت في الراوتر", systemImage: applied ? "checkmark.seal.fill" : "square.and.arrow.down")
+                Label(pending != nil ? "يتطبق بعد ثواني..." : (applied ? "مثبّت في الراوتر" : "ثبّت في الراوتر"),
+                      systemImage: applied ? "checkmark.seal.fill" : "square.and.arrow.down")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(applied ? Theme.mint : .white)
                     .frame(maxWidth: .infinity, minHeight: 54)
@@ -677,7 +717,8 @@ struct BandsTab: View {
             Color.clear.frame(height: 80)
         }
         .onAppear(perform: syncSelection)
-        .onReceive(router.$lockLTE) { _ in if !loaded { syncSelection() } }
+        .onReceive(router.$lockLTE) { _ in if pending == nil { syncSelection() } }
+        .onReceive(router.$signal) { _ in if !loaded || (autoMode && pending == nil && selLTE.isEmpty) { syncSelection() } }
         .onReceive(router.$cellExtra) { _ in lastRead = Date() }
         .confirmationDialog("تثبّت الراوتر على الترددات المختارة؟", isPresented: $confirmApply, titleVisibility: .visible) {
             Button("ثبّت") {
@@ -708,8 +749,20 @@ struct BandsTab: View {
     private func syncSelection() {
         guard router.lockLTE != nil else { return }
         loaded = true
-        selLTE = lockedLTE
-        selNR = lockedNR
+        selLTE = lteAuto ? activeLTE : lockedLTE
+        selNR = nrAuto ? activeNR : lockedNR
+    }
+
+    private func scheduleApply() {
+        pending?.cancel()
+        guard autoApply, !selLTE.isEmpty else { pending = nil; return }
+        pending = Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if Task.isCancelled { return }
+            await router.applyLock(lte: .init(mode: "3", bands: selLTE.sorted()),
+                                   nr: selNR.isEmpty ? router.lockNR : .init(mode: "3", bands: selNR.sorted()))
+            pending = nil
+        }
     }
 
     private func header(_ title: String, _ sub: String, _ icon: String) -> some View {
@@ -739,6 +792,7 @@ struct BandsTab: View {
                 let near = nearbyCount(b)
                 Button {
                     if on { sel.wrappedValue.remove(b.num) } else { sel.wrappedValue.insert(b.num) }
+                    scheduleApply()
                 } label: {
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 6) {
@@ -749,6 +803,9 @@ struct BandsTab: View {
                                 Pill(text: b.duplex, fg: Color.white.opacity(0.7), bg: Color.white.opacity(0.1))
                                 let tc = tagColors(b.tag)
                                 Pill(text: b.tag, fg: tc.0, bg: tc.1)
+                                if (b.nr ? activeNR : activeLTE).contains(b.num) {
+                                    Pill(text: "● شغال", fg: Theme.green, bg: Theme.green.opacity(0.18))
+                                }
                                 if near > 0 {
                                     Pill(text: near == 1 ? "قناة قربك" : (near == 2 ? "قناتان قربك" : "\(near) قنوات قربك"),
                                          fg: Theme.mint, bg: Theme.mint.opacity(0.18))
