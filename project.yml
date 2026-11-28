@@ -50,6 +50,8 @@ targets:
     platform: iOS
     sources:
       - path: NetCheck
+        excludes:
+          - Info.plist
     info:
       path: NetCheckStore/Info.plist
       properties:
