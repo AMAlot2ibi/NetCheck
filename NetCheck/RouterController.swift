@@ -287,31 +287,48 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         if await isLoggedIn() { return true }
         guard let pw = Keychain.get("routerPassword"), !pw.isEmpty else { return false }
         // الطريقة السريعة: نفس دخول صفحة هواوي/ZOWEE (challenge_login + authentication_login)
-        if profile == .huawei {
+        let d = UserDefaults.standard
+        var scramRejected: String?
+        if profile == .huawei && !d.bool(forKey: "scramDisabled") {
             connectStep = "أسجل دخول..."
             switch await scramLogin(user: routerUser, password: pw) {
             case .ok:
                 if await isLoggedIn() { return true }
             case .wrongPassword(let code):
-                loginError = "⚠️ الباسورد غلط (\(code)). وقفت عشان الراوتر ما يقفل الحساب. صحّح الباسورد واضغط حفظ."
-                return false
+                if code == "108003" {   // الحساب مقفول مؤقتًا
+                    loginError = "⚠️ الراوتر قفل الدخول مؤقتًا من كثر المحاولات. انتظر شوي وجرب."
+                    return false
+                }
+                scramRejected = code
             case .unsupported:
                 break
             }
         }
+        // دخول من صفحة الراوتر نفسها (محاولة وحدة بس لو السريعة انرفضت، عشان ما ينقفل الحساب)
         connectStep = "أسجل دخول من الصفحة..."
-        for _ in 0..<6 {
+        let maxClicks = scramRejected == nil ? 3 : 1
+        var clicks = 0
+        for _ in 0..<6 where clicks < maxClicks {
             let r = await runJS(Self.autoLoginJS, args: ["U": routerUser, "P": pw])
             if r == "CLICKED" || r == "ENTER" {
+                clicks += 1
                 for _ in 0..<8 {
                     try? await Task.sleep(nanoseconds: 500_000_000)
-                    if await isLoggedIn() { return true }
+                    if await isLoggedIn() {
+                        // الصفحة نجحت والسريعة انرفضت = طريقتنا ما تناسب هالإصدار، نوقفها
+                        if scramRejected != nil { d.set(true, forKey: "scramDisabled") }
+                        return true
+                    }
                 }
             } else {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                try? await Task.sleep(nanoseconds: 700_000_000)
             }
         }
-        return await isLoggedIn()
+        if await isLoggedIn() { return true }
+        if let code = scramRejected {
+            loginError = "⚠️ الباسورد غلط (\(code)). وقفت عشان الراوتر ما يقفل الحساب. صحّح الباسورد واضغط حفظ."
+        }
+        return false
     }
 
     // MARK: دخول SCRAM (نفس طريقة صفحة الراوتر)
