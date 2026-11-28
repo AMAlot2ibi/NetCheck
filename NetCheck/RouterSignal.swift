@@ -19,7 +19,7 @@ struct RouterSignalView: View {
                 switch tab {
                 case 0: SignalTab(close: close)
                 case 1: BandsTab(close: close)
-                default: NetworkModeView()
+                default: NetworkModeView().safeAreaInset(edge: .bottom) { Color.clear.frame(height: 76) }
                 }
             }
             tabBar
