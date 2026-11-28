@@ -625,6 +625,7 @@ struct RouterView: View {
     @State private var showWeb = false
     @State private var showCell = false
     @State private var showAlign = false
+    @State private var showSignal = false
 
     private var ip: String { routerIP.isEmpty ? "192.168.8.1" : routerIP }
 
@@ -766,10 +767,13 @@ struct RouterView: View {
                 }
             }
 
-            Button { showModes = true } label: {
+            Button { showSignal = true } label: {
                 HStack {
                     Image(systemName: "antenna.radiowaves.left.and.right").foregroundColor(Theme.cyan)
-                    Text("وضع الشبكة والنطاقات").font(.system(size: 16, weight: .semibold))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("إشارة الراوتر").font(.system(size: 16, weight: .semibold))
+                        Text("الإشارة، البرج، دمج الترددات، وضع الشبكة").font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                    }
                     Spacer()
                     Text(RouterController.modeName(router.netMode["NetworkMode"]))
                         .font(.system(size: 13, weight: .semibold)).foregroundColor(Theme.green)
@@ -788,22 +792,6 @@ struct RouterView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
-
-                        Button { showCell = true } label: {
-                            HStack {
-                                Image(systemName: "dot.radiowaves.left.and.right").foregroundColor(Theme.cyan)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("البرج المتصل").font(.system(size: 16, weight: .semibold))
-                                    Text("الباندات، PCI، RSRP، SINR مباشر").font(.system(size: 12)).foregroundColor(Theme.secondaryText)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.left")
-                            }
-                            .foregroundColor(.white)
-                            .padding(16)
-                            .glass(cornerRadius: 24)
-                        }
-                        .buttonStyle(.plain)
 
                         Button { showAlign = true } label: {
                             HStack {
@@ -845,6 +833,10 @@ struct RouterView: View {
                     .frame(maxWidth: .infinity)
                 }
             }
+        }
+        .fullScreenCover(isPresented: $showSignal) {
+            RouterSignalView()
+                .environmentObject(router)
         }
         .fullScreenCover(isPresented: $showAlign) {
             AntennaAlignView()

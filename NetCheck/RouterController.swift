@@ -349,6 +349,56 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
     } catch (e) { return '[]'; }
     """
 
+    // قراءات إضافية من كل الواجهات المعروفة (CQI و MCS و BLER و TAC ...)
+    @Published var cellExtra: [String: String] = [:]
+    @Published var probeReport = ""
+
+    static let probePaths = ["/api/device/signal", "/api/net/signal-para", "/api/net/cell-info", "/api/net/serving-cell",
+                             "/api/net/nr-cell-info", "/api/net/ca-info", "/api/device/seccellinfo", "/api/monitoring/status",
+                             "/api/net/current-plmn", "/api/net/net-mode", "/api/net/neighbor-cell-info", "/api/net/ncell-info",
+                             "/api/net/cell-scan", "/api/net/lock-freq", "/api/net/nr-signal", "/api/device/nr-signal"]
+
+    static let probeJS = """
+    const out = {};
+    for (const path of PATHS) {
+      try {
+        const r = await fetch(path, { credentials: 'include', cache: 'no-store' });
+        const t = await r.text();
+        const doc = new DOMParser().parseFromString(t, 'text/xml');
+        if (!doc.querySelector('response') || doc.querySelector('error')) continue;
+        const o = {};
+        Array.from(doc.querySelectorAll('response *')).forEach(el => {
+          if (el.children.length === 0) {
+            let k = el.tagName.toLowerCase(), i = 2;
+            while (o[k] !== undefined) { k = el.tagName.toLowerCase() + '#' + i; i++; }
+            o[k] = (el.textContent || '').trim();
+          }
+        });
+        out[path] = o;
+      } catch (e) {}
+    }
+    return JSON.stringify(out);
+    """
+
+    func probeCellInfo() async {
+        let json = await runJS(Self.probeJS, args: ["PATHS": Self.probePaths])
+        guard let data = json.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: [String: String]] else { return }
+        var merged: [String: String] = [:]
+        var report = ""
+        for path in Self.probePaths {
+            guard let d = obj[path] else { continue }
+            report += "[\(path)]\n"
+            for k in d.keys.sorted() {
+                report += "\(k)=\(d[k] ?? "")\n"
+                if merged[k] == nil, let v = d[k], !v.isEmpty { merged[k] = v }
+            }
+            report += "\n"
+        }
+        cellExtra = merged
+        probeReport = report
+    }
+
     func refreshNeighbors() async {
         let json = await runJS(Self.neighborJS, args: [:])
         if let data = json.data(using: .utf8),

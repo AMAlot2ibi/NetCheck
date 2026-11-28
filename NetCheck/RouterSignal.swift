@@ -1,0 +1,797 @@
+import SwiftUI
+import UIKit
+
+// MARK: - شاشة "إشارة الراوتر" (إشارة + دمج الترددات + إعدادات الشبكة)
+
+struct RouterSignalView: View {
+    @EnvironmentObject var router: RouterController
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var tab = 0
+
+    private let tabs: [(String, String)] = [("إشارة الراوتر", "antenna.radiowaves.left.and.right"),
+                                            ("دمج الترددات", "square.3.layers.3d"),
+                                            ("إعدادات الشبكة", "gearshape.2")]
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            GlassBackground()
+            Group {
+                switch tab {
+                case 0: SignalTab(close: close)
+                case 1: BandsTab(close: close)
+                default: NetworkModeView()
+                }
+            }
+            tabBar
+                .padding(.horizontal, 16)
+                .padding(.bottom, 6)
+        }
+        .preferredColorScheme(.dark)
+        .environment(\.layoutDirection, .rightToLeft)
+        .task {
+            if router.plmnNumeric == nil { await router.loadPLMN() }
+            if router.lockLTE == nil { await router.loadLockFreq() }
+            await router.probeCellInfo()
+            await router.refreshNeighbors()
+            var n = 0
+            while !Task.isCancelled {
+                if tab != 2 {
+                    await router.refreshCellInfo()
+                    if n % 5 == 4 { await router.probeCellInfo() }
+                    if n % 8 == 7 { await router.refreshNeighbors() }
+                }
+                n += 1
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
+    }
+
+    private func close() { presentationMode.wrappedValue.dismiss() }
+
+    private var tabBar: some View {
+        HStack(spacing: 4) {
+            ForEach(tabs.indices, id: \.self) { i in
+                let on = tab == i
+                Button {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { tab = i }
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: tabs[i].1).font(.system(size: 19, weight: .semibold))
+                        Text(tabs[i].0).font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundColor(on ? Theme.mint : Color.white.opacity(0.65))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(Color.white.opacity(on ? 0.18 : 0)))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(6)
+        .frame(maxWidth: 520)
+        .glassCapsule()
+    }
+}
+
+// MARK: - قراءة القيم من الراوتر (أسماء كثيرة لنفس الحقل)
+
+extension RouterController {
+    func value(_ keys: [String]) -> String? {
+        for k in keys {
+            if let v = signal[k], !v.isEmpty { return v }
+            if let v = cellExtra[k.lowercased()], !v.isEmpty { return v }
+        }
+        return nil
+    }
+}
+
+enum Metric {
+    case rsrp, sinr, rsrq, rssi, cqi, mcs
+
+    var title: String {
+        switch self {
+        case .rsrp: return "قوة الإشارة (RSRP)"
+        case .sinr: return "نقاوة الإشارة (SINR)"
+        case .rsrq: return "جودة الإشارة (RSRQ)"
+        case .rssi: return "الإشارة الكلية (RSSI)"
+        case .cqi: return "كفاءة القناة (CQI)"
+        case .mcs: return "تعديل التنزيل (MCS)"
+        }
+    }
+    var range: (Double, Double) {
+        switch self {
+        case .rsrp: return (-125, -65)
+        case .sinr: return (-5, 30)
+        case .rsrq: return (-25, -3)
+        case .rssi: return (-110, -40)
+        case .cqi: return (0, 15)
+        case .mcs: return (0, 28)
+        }
+    }
+    var thresholds: (Double, Double, Double) {
+        switch self {
+        case .rsrp: return (-80, -90, -100)
+        case .sinr: return (20, 13, 0)
+        case .rsrq: return (-10, -15, -20)
+        case .rssi: return (-65, -75, -85)
+        case .cqi: return (12, 9, 6)
+        case .mcs: return (20, 15, 10)
+        }
+    }
+    func format(_ raw: String?) -> String? {
+        guard let v = signalValue(raw) else { return nil }
+        switch self {
+        case .cqi: return "\(Int(v)) / 15"
+        case .mcs: return "\(Int(v))"
+        case .rsrp, .rssi: return raw?.lowercased().contains("dbm") == true ? raw : "\(Int(v)) dBm"
+        case .sinr: return raw?.lowercased().contains("db") == true ? raw : String(format: "%.1f dB", v)
+        case .rsrq: return raw?.lowercased().contains("db") == true ? raw : "\(Int(v)) dB"
+        }
+    }
+}
+
+struct DotBar: View {
+    let fraction: Double
+    let color: Color
+    var count = 36
+
+    var body: some View {
+        GeometryReader { g in
+            let spacing: CGFloat = 3
+            let w = max(2, (g.size.width - spacing * CGFloat(count - 1)) / CGFloat(count))
+            HStack(spacing: spacing) {
+                ForEach(0..<count, id: \.self) { i in
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(Double(i) < fraction * Double(count) ? color : Color.white.opacity(0.1))
+                        .frame(width: w, height: 9)
+                }
+            }
+        }
+        .frame(height: 9)
+    }
+}
+
+struct MetricRow: View {
+    let metric: Metric
+    let raw: String?
+
+    var body: some View {
+        let v = signalValue(raw)
+        let t = metric.thresholds
+        let q = quality(v, excellent: t.0, good: t.1, fair: t.2)
+        let (lo, hi) = metric.range
+        let f = v.map { min(1, max(0, ($0 - lo) / (hi - lo))) } ?? 0
+        VStack(spacing: 8) {
+            HStack {
+                Text(metric.title).font(.system(size: 14)).foregroundColor(Theme.secondaryText)
+                Spacer()
+                Text(metric.format(raw) ?? "--")
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundColor(.white)
+                    .environment(\.layoutDirection, .leftToRight)
+                Text(q?.text ?? "بانتظار الإشارة")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(q?.color ?? Theme.secondaryText)
+                    .frame(width: 92, alignment: .trailing)
+            }
+            DotBar(fraction: f, color: q?.color ?? .clear)
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+struct SectionTitle: View {
+    let text: String
+    var color: Color = Theme.mint
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Rectangle().fill(color.opacity(0.35)).frame(height: 1)
+            Text(text).font(.system(size: 15, weight: .semibold)).foregroundColor(color).fixedSize()
+            Rectangle().fill(color.opacity(0.35)).frame(height: 1)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+// MARK: - تبويب الإشارة
+
+struct SignalTab: View {
+    @EnvironmentObject var router: RouterController
+    let close: () -> Void
+    @State private var copied = false
+
+    private var entries: [BandEntry] { BandEntry.parse(router.signal["band"] ?? "") }
+    private var lteEntries: [BandEntry] { entries.filter { !$0.nr } }
+    private var nrEntries: [BandEntry] { entries.filter { $0.nr } }
+    private var hasNR: Bool { router.value(["nrrsrp", "nr_rsrp", "nrsinr"]) != nil }
+
+    private var summary: String {
+        if !entries.isEmpty { return entries.map(\.label).joined(separator: " + ") }
+        var p: [String] = []
+        if let b = router.signal["band"] { p.append("B" + b.filter(\.isNumber)) }
+        if hasNR { p.append("5G") }
+        return p.isEmpty ? "—" : p.joined(separator: " + ")
+    }
+
+    private var layers: String? {
+        router.value(["nrrank", "nr_rank", "nrdlrank", "nrlayers", "nr_layers", "nrmimo", "nr_mimo", "dl_mimo_layers"])
+            .flatMap { signalValue($0) }.map { "\(Int($0)) طبقات" }
+    }
+
+    private var eci: Int? {
+        guard let raw = router.value(["cell_id", "cellid", "cell_id_lte"]) else { return nil }
+        return Int(raw) ?? Int(raw, radix: 16)
+    }
+
+    var body: some View {
+        ScreenScroll {
+            ScreenHeader(title: "إشارة الراوتر", subtitle: [router.operatorName, router.networkTypeEx.map(RouterSignalHelpers.netType)].compactMap { $0 }.joined(separator: " • ")) {
+                Button("تم", action: close).buttonStyle(SecondaryGlassButtonStyle())
+            }
+
+            if let e = router.advancedError { Text(e).font(.footnote).foregroundColor(Theme.orange) }
+
+            GlassCard(highlighted: true) {
+                Text("الباندات الملتقطة").font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+                Text(summary)
+                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                    .environment(\.layoutDirection, .leftToRight)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+
+            GlassCard {
+                SectionTitle(text: "مرساة الجيل الرابع" + (lteEntries.first.map { " · \($0.label)" } ?? ""))
+                MetricRow(metric: .rsrp, raw: router.value(["rsrp", "lte_rsrp"]))
+                MetricRow(metric: .sinr, raw: router.value(["sinr", "lte_sinr"]))
+                MetricRow(metric: .rsrq, raw: router.value(["rsrq", "lte_rsrq"]))
+                MetricRow(metric: .rssi, raw: router.value(["rssi", "lte_rssi"]))
+                MetricRow(metric: .cqi, raw: router.value(["cqi0", "cqi", "lte_cqi", "dl_cqi", "lte_cqi0"]))
+                MetricRow(metric: .mcs, raw: router.value(["dl_mcs", "mcs", "lte_mcs", "dlmcs", "lte_dl_mcs"]))
+
+                if hasNR || !nrEntries.isEmpty {
+                    let carriers = nrEntries.isEmpty ? [nil] : nrEntries.map { Optional($0) }
+                    ForEach(Array(carriers.enumerated()), id: \.offset) { i, e in
+                        SectionTitle(text: "قناة الجيل الخامس" + (e.map { " · " + $0.label.uppercased() } ?? "") + (i == 0 ? (layers.map { " · " + $0 } ?? "") : ""),
+                                     color: Theme.purple)
+                        if i == 0 {
+                            nrRows(router.value(["nrrsrp", "nr_rsrp"]), router.value(["nrsinr", "nr_sinr"]), router.value(["nrrsrq", "nr_rsrq"]),
+                                   router.value(["nrcqi0", "nrcqi", "nr_cqi", "nrdlcqi", "nr_cqi0"]),
+                                   router.value(["nrdlmcs", "nr_dl_mcs", "nrmcs", "nr_mcs"]),
+                                   router.value(["nrbler", "nr_bler", "nrdlbler", "nr_dl_bler", "bler"]))
+                        } else {
+                            let c = scell(i - 1)
+                            nrRows(c?["rsrp"], c?["sinr"], c?["rsrq"], c?["cqi"], c?["mcs"], c?["bler"])
+                        }
+                        if let e {
+                            Text("التردد \(e.freq) • \(RouterSignalHelpers.mhzText(e)) • عرض \(e.bw)")
+                                .font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+            }
+
+            GlassCard {
+                SectionTitle(text: "البرج والخلية المتصل بها")
+                InfoRow(label: "معرف الخلية (Cell ID)", value: router.value(["cell_id", "cellid"]) ?? "—")
+                InfoRow(label: "معرف برج الإرسال (eNB / gNB)", value: eci.map { String($0 / 256) } ?? "—")
+                InfoRow(label: "معرف الخلية الفيزيائي (PCI)", value: router.value(["pci", "lte_pci"]) ?? "—")
+                if let npci = router.value(["nrpci", "nr_pci"]) { InfoRow(label: "PCI الـ 5G", value: npci) }
+                InfoRow(label: "كود المنطقة (TAC)", value: router.value(["tac", "lac", "lte_tac"]).map(RouterSignalHelpers.decimal) ?? "—")
+                InfoRow(label: "رمز الشبكة والمشغل (PLMN)", value: router.plmnNumeric ?? "—")
+            }
+
+            GlassCard {
+                Button {
+                    UIPasteboard.general.string = reportText()
+                    copied = true
+                } label: {
+                    Label(copied ? "انتسخ ✓ أرسله لي" : "انسخ تقرير الإشارة", systemImage: "doc.on.doc")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(SecondaryGlassButtonStyle())
+                Text("إذا أي قراءة طالعة \"--\"، انسخ التقرير وأرسله لي عشان أربطها.")
+                    .font(.footnote).foregroundColor(Theme.secondaryText)
+            }
+
+            Color.clear.frame(height: 80)
+        }
+    }
+
+    /// قيم الناقل الإضافي (من ca-info / seccellinfo) بأسماء موحدة
+    private func scell(_ i: Int) -> [String: String]? {
+        let nrCells = router.caCells.filter { c in c.keys.contains { $0.lowercased().contains("nr") } || (c["band"] ?? "").lowercased().hasPrefix("n") }
+        let list = nrCells.isEmpty ? router.caCells : nrCells
+        guard i < list.count else { return nil }
+        let c = list[i]
+        func pick(_ word: String) -> String? { c.first { $0.key.lowercased().contains(word) }?.value }
+        return ["rsrp": pick("rsrp"), "sinr": pick("sinr"), "rsrq": pick("rsrq"), "cqi": pick("cqi"), "mcs": pick("mcs"), "bler": pick("bler")]
+            .compactMapValues { $0 }
+    }
+
+    @ViewBuilder
+    private func nrRows(_ rsrp: String?, _ sinr: String?, _ rsrq: String?, _ cqi: String?, _ mcs: String?, _ bler: String?) -> some View {
+        MetricRow(metric: .rsrp, raw: rsrp)
+        MetricRow(metric: .sinr, raw: sinr)
+        MetricRow(metric: .rsrq, raw: rsrq)
+        MetricRow(metric: .cqi, raw: cqi)
+        MetricRow(metric: .mcs, raw: mcs)
+        HStack {
+            Text("الكتل التالفة (BLER)").font(.system(size: 14)).foregroundColor(Theme.secondaryText)
+            Spacer()
+            Text(bler.flatMap { signalValue($0) }.map { "\(Int($0))%" } ?? "--")
+                .font(.system(size: 18, weight: .bold, design: .rounded)).foregroundColor(.white)
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func reportText() -> String {
+        var t = "NetCheck signal report\n\n[signal]\n"
+        for k in router.signal.keys.sorted() { t += "\(k)=\(router.signal[k] ?? "")\n" }
+        t += "\nplmn=\(router.plmnNumeric ?? "")\n\n"
+        t += router.probeReport
+        if !router.caCells.isEmpty { t += "[ca]\n" + router.caCells.map { $0.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: ", ") }.joined(separator: "\n") + "\n\n" }
+        if !router.neighborCells.isEmpty { t += "[neighbors]\n" + router.neighborCells.map { $0.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: ", ") }.joined(separator: "\n") + "\n" }
+        return t
+    }
+}
+
+enum RouterSignalHelpers {
+    static func netType(_ v: String) -> String {
+        switch v {
+        case "1011": return "4G+"
+        case "101": return "4G"
+        case "111": return "5G NSA"
+        case "112": return "5G SA"
+        default: return v
+        }
+    }
+
+    static func decimal(_ raw: String) -> String {
+        if Int(raw) != nil { return raw }
+        if let v = Int(raw.replacingOccurrences(of: "0x", with: ""), radix: 16) { return "\(v)" }
+        return raw
+    }
+
+    /// تحويل رقم القناة (EARFCN / NR-ARFCN) إلى ميغاهيرتز
+    static func mhz(band: String, nr: Bool, channel: Int) -> Double? {
+        if nr {
+            if channel >= 600_000 && channel < 2_016_667 { return 3000 + 0.015 * Double(channel - 600_000) }
+            if channel < 600_000 { return 0.005 * Double(channel) }
+            return nil
+        }
+        let table: [Int: (Double, Int)] = [1: (2110, 0), 3: (1805, 1200), 7: (2620, 2750), 8: (925, 3450), 20: (791, 6150),
+                                          28: (758, 9210), 38: (2570, 37750), 40: (2300, 38650), 41: (2496, 39650), 42: (3400, 41590)]
+        let b = Int(band.filter(\.isNumber)) ?? 0
+        if let (f, off) = table[b] { return f + 0.1 * Double(channel - off) }
+        return nil
+    }
+
+    static func mhzText(_ e: BandEntry) -> String {
+        guard let ch = Int(e.freq), let f = mhz(band: e.band, nr: e.nr, channel: ch) else { return "" }
+        return mhzString(f)
+    }
+
+    static func mhzString(_ f: Double) -> String {
+        let nf = NumberFormatter()
+        nf.numberStyle = .decimal
+        nf.maximumFractionDigits = 1
+        nf.locale = Locale(identifier: "en_US")
+        return (nf.string(from: NSNumber(value: f)) ?? "\(f)") + " MHz"
+    }
+
+    static func cellsText(_ n: Int) -> String {
+        switch n {
+        case 1: return "خلية وحدة"
+        case 2: return "خليتين"
+        case 3...10: return "\(n) خلايا"
+        default: return "\(n) خلية"
+        }
+    }
+}
+
+// MARK: - تبويب دمج الترددات
+
+struct BandInfo: Identifiable {
+    let num: Int
+    let nr: Bool
+    let mhz: String
+    let duplex: String
+    let tag: String
+    let note: String
+    var id: String { (nr ? "n" : "b") + "\(num)" }
+    var label: String { (nr ? "N" : "B") + "\(num)" }
+
+    static let nrList: [BandInfo] = [
+        .init(num: 78, nr: true, mhz: "3,500", duplex: "TDD", tag: "سعة", note: "أساس الـ 5G في السعودية: قناة عريضة ومدى متوسط"),
+        .init(num: 41, nr: true, mhz: "2,500", duplex: "TDD", tag: "سعة", note: "عند زين وموبايلي: قناة عريضة داخل المدن"),
+        .init(num: 1, nr: true, mhz: "2,100", duplex: "FDD", tag: "توازن", note: "طيف 4G يشتغل 5G: مدى أوسع وعرض أقل"),
+        .init(num: 28, nr: true, mhz: "700", duplex: "FDD", tag: "تغطية", note: "أبعد مدى وأقوى اختراق للجدران، وقناته ضيقة"),
+        .init(num: 77, nr: true, mhz: "3,700", duplex: "TDD", tag: "سعة", note: "C-Band عريض ويشمل مدى n78"),
+        .init(num: 3, nr: true, mhz: "1,800", duplex: "FDD", tag: "توازن", note: "طيف 4G يوسّع تغطية الـ 5G"),
+        .init(num: 20, nr: true, mhz: "800", duplex: "FDD", tag: "تغطية", note: "تغطية بعيدة على طيف 4G"),
+    ]
+    static let lteList: [BandInfo] = [
+        .init(num: 1, nr: false, mhz: "2,100", duplex: "FDD", tag: "توازن", note: "تردد أساسي عند الشركات الثلاث"),
+        .init(num: 3, nr: false, mhz: "1,800", duplex: "FDD", tag: "توازن", note: "الأكثر انتشارًا وثباتًا عند الكل"),
+        .init(num: 8, nr: false, mhz: "900", duplex: "FDD", tag: "تغطية", note: "تغطية واسعة وداخل المباني"),
+        .init(num: 20, nr: false, mhz: "800", duplex: "FDD", tag: "تغطية", note: "مدى بعيد"),
+        .init(num: 28, nr: false, mhz: "700", duplex: "FDD", tag: "تغطية", note: "أقوى اختراق للجدران، وقناته ضيقة"),
+        .init(num: 38, nr: false, mhz: "2,600", duplex: "TDD", tag: "سعة", note: "عند موبايلي وزين: سعة عالية في المدن"),
+        .init(num: 41, nr: false, mhz: "2,500", duplex: "TDD", tag: "سعة", note: "عند زين وموبايلي، ويشمل مدى B38"),
+    ]
+}
+
+struct HeardChannel: Identifiable {
+    let nr: Bool
+    let band: String       // "1" أو "77"
+    let channel: String
+    var rsrp: Double?
+    var cells: [[String: String]]
+    var serving: Bool
+    var id: String { "\(nr)-\(channel)" }
+    var label: String { (nr ? "N" : "B") + band }
+}
+
+struct Pill: View {
+    let text: String
+    let fg: Color
+    let bg: Color
+    var body: some View {
+        Text(text).font(.system(size: 12, weight: .semibold)).foregroundColor(fg)
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(Capsule().fill(bg))
+    }
+}
+
+struct BandsTab: View {
+    @EnvironmentObject var router: RouterController
+    let close: () -> Void
+    @State private var selNR: Set<Int> = []
+    @State private var selLTE: Set<Int> = []
+    @State private var loaded = false
+    @State private var confirmApply = false
+    @State private var confirmUnlock = false
+    @State private var openChannel: HeardChannel?
+    @State private var lastRead = Date()
+
+    private var lockedNR: Set<Int> { router.lockNR?.mode == "3" ? Set(router.lockNR?.bands ?? []) : [] }
+    private var lockedLTE: Set<Int> { router.lockLTE?.mode == "3" ? Set(router.lockLTE?.bands ?? []) : [] }
+    private var applied: Bool { !selLTE.isEmpty && selLTE == lockedLTE && selNR == lockedNR }
+
+    // القنوات اللي يسمعها المودم: الحالية + الجيران
+    private var channels: [HeardChannel] {
+        let s = router.signal
+        var list: [HeardChannel] = []
+        let entries = BandEntry.parse(s["band"] ?? "")
+        var nrIndex = 0
+        for e in entries {
+            var rsrp: Double?
+            var pci: String?
+            if !e.nr { rsrp = signalValue(s["rsrp"]); pci = s["pci"] }
+            else if nrIndex == 0 { rsrp = signalValue(s["nrrsrp"]); pci = s["nrpci"]; nrIndex += 1 }
+            else { nrIndex += 1 }
+            let cell: [String: String] = ["pci": pci ?? "—", "rsrp": rsrp.map { "\(Int($0))" } ?? ""]
+            if !list.contains(where: { $0.channel == e.freq && $0.nr == e.nr }) {
+                list.append(HeardChannel(nr: e.nr, band: e.number, channel: e.freq, rsrp: rsrp, cells: [cell], serving: true))
+            }
+        }
+        if entries.isEmpty, let b = s["band"], let f = s["earfcn"] {
+            list.append(HeardChannel(nr: false, band: b.filter(\.isNumber), channel: f.filter(\.isNumber), rsrp: signalValue(s["rsrp"]),
+                                     cells: [["pci": s["pci"] ?? "—", "rsrp": s["rsrp"] ?? ""]], serving: true))
+        }
+        for c in router.neighborCells {
+            let ch = (c["earfcn"] ?? c["arfcn"] ?? c["nrarfcn"] ?? c["freq"] ?? c["dl_earfcn"] ?? "").filter(\.isNumber)
+            guard !ch.isEmpty else { continue }
+            let nr = (Int(ch) ?? 0) >= 100_000 || (c["band"] ?? "").lowercased().hasPrefix("n") || c.keys.contains { $0.hasPrefix("nr") }
+            let r = signalValue(c["rsrp"] ?? c["nrrsrp"])
+            if let i = list.firstIndex(where: { $0.channel == ch && $0.nr == nr }) {
+                if !list[i].cells.contains(where: { $0["pci"] == c["pci"] }) { list[i].cells.append(c) }
+                if let r, r > (list[i].rsrp ?? -200), !list[i].serving { list[i].rsrp = r }
+            } else {
+                list.append(HeardChannel(nr: nr, band: (c["band"] ?? "").filter(\.isNumber), channel: ch, rsrp: r, cells: [c], serving: false))
+            }
+        }
+        return list
+    }
+
+    private func nearbyCount(_ b: BandInfo) -> Int {
+        channels.filter { $0.nr == b.nr && $0.band == "\(b.num)" }.count
+    }
+
+    var body: some View {
+        ScreenScroll {
+            ScreenHeader(title: "دمج الترددات", subtitle: router.operatorName) {
+                Button("تم", action: close).buttonStyle(SecondaryGlassButtonStyle())
+            }
+
+            header("ترددات الجيل الخامس (5G NR)", "اختر ترددات 5G تندمج مع شبكة 4G (وضع NSA)", "bolt.fill")
+            GlassCard { bandList(BandInfo.nrList, sel: $selNR) }
+
+            header("ترددات الجيل الرابع (4G LTE)", "اختر تردد أو أكثر لدمج الترددات (2CA / 3CA / 4CA)", "antenna.radiowaves.left.and.right")
+            GlassCard { bandList(BandInfo.lteList, sel: $selLTE) }
+
+            HStack {
+                header("قنوات يسمعها المودم الآن", "قراءة ما تقطع النت. اضغط على قناة تشوف خلاياها وتثبّت على وحدة منها (تثبيت البرج).", "dot.radiowaves.left.and.right")
+                Button {
+                    Task { await router.refreshNeighbors(); lastRead = Date() }
+                } label: { Image(systemName: "arrow.clockwise").foregroundColor(Theme.mint) }
+            }
+            GlassCard {
+                SectionTitle(text: RouterSignalHelpers.channelCount(channels.count))
+                ForEach(channels) { ch in
+                    Button { openChannel = ch } label: { channelRow(ch) }
+                        .buttonStyle(.plain)
+                    if ch.id != channels.last?.id { Divider().background(Color.white.opacity(0.1)) }
+                }
+                if router.neighborCells.isEmpty {
+                    Text("راوترك ما أعطى قائمة الخلايا الجارة. القنوات اللي فوق هي اللي متصل عليها الحين.")
+                        .font(.footnote).foregroundColor(Theme.secondaryText)
+                }
+                TimelineView(.periodic(from: .now, by: 5)) { ctx in
+                    Text("آخر قراءة: قبل \(Int(ctx.date.timeIntervalSince(lastRead))) ثانية")
+                        .font(.footnote).foregroundColor(Theme.secondaryText)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+
+            Button { if !applied { confirmApply = true } } label: {
+                Label(applied ? "مثبّت في الراوتر" : "ثبّت في الراوتر", systemImage: applied ? "checkmark.seal.fill" : "square.and.arrow.down")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(applied ? Theme.mint : .white)
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .glass(cornerRadius: 27, highlighted: !applied)
+            }
+            .buttonStyle(.plain)
+            .disabled(selLTE.isEmpty)
+
+            Button { confirmUnlock = true } label: {
+                Label("إلغاء التثبيت والعودة للاختيار التلقائي", systemImage: "lock.open")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Color(red: 1, green: 0.45, blue: 0.6))
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .glass(cornerRadius: 25)
+            }
+            .buttonStyle(.plain)
+
+            if let st = router.lockStatus { Text(st).font(.footnote).foregroundColor(.white) }
+            Label("التثبيت يحصر الراوتر في الترددات المختارة، والإلغاء يرجّعه للتلقائي.", systemImage: "info.circle")
+                .font(.footnote).foregroundColor(Theme.secondaryText)
+
+            Color.clear.frame(height: 80)
+        }
+        .onAppear(perform: syncSelection)
+        .onReceive(router.$lockLTE) { _ in if !loaded { syncSelection() } }
+        .onReceive(router.$neighborCells) { _ in lastRead = Date() }
+        .confirmationDialog("تثبّت الراوتر على الترددات المختارة؟", isPresented: $confirmApply, titleVisibility: .visible) {
+            Button("ثبّت") {
+                Task {
+                    await router.applyLock(lte: .init(mode: "3", bands: selLTE.sorted()),
+                                           nr: selNR.isEmpty ? router.lockNR : .init(mode: "3", bands: selNR.sorted()))
+                }
+            }
+            Button("إلغاء", role: .cancel) {}
+        } message: {
+            Text("4G: " + selLTE.sorted().map { "B\($0)" }.joined(separator: " + ") + "\n5G: " + (selNR.isEmpty ? "بدون تغيير" : selNR.sorted().map { "n\($0)" }.joined(separator: " + ")))
+        }
+        .confirmationDialog("ترجع الراوتر للاختيار التلقائي؟", isPresented: $confirmUnlock, titleVisibility: .visible) {
+            Button("ايه، فك التثبيت") {
+                let lte = router.supportedLTEBands.isEmpty ? RouterBands.common : router.supportedLTEBands
+                Task {
+                    await router.applyLock(lte: .init(mode: "3", bands: lte), nr: .init(mode: "3", bands: RouterBands.nrCommon))
+                    syncSelection()
+                }
+            }
+            Button("إلغاء", role: .cancel) {}
+        }
+        .sheet(item: $openChannel) { ch in
+            ChannelCellsSheet(channel: ch).environmentObject(router)
+        }
+    }
+
+    private func syncSelection() {
+        guard router.lockLTE != nil else { return }
+        loaded = true
+        selLTE = lockedLTE
+        selNR = lockedNR
+    }
+
+    private func header(_ title: String, _ sub: String, _ icon: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon).font(.system(size: 20, weight: .semibold)).foregroundColor(Theme.mint)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 17, weight: .bold)).foregroundColor(.white)
+                Text(sub).font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 6)
+    }
+
+    private func tagColors(_ tag: String) -> (Color, Color) {
+        switch tag {
+        case "سعة": return (Theme.purple, Theme.purple.opacity(0.22))
+        case "توازن": return (Theme.mint, Theme.mint.opacity(0.18))
+        default: return (Color.white.opacity(0.55), Color.white.opacity(0.1))
+        }
+    }
+
+    private func bandList(_ list: [BandInfo], sel: Binding<Set<Int>>) -> some View {
+        VStack(spacing: 0) {
+            ForEach(list) { b in
+                let on = sel.wrappedValue.contains(b.num)
+                let near = nearbyCount(b)
+                Button {
+                    if on { sel.wrappedValue.remove(b.num) } else { sel.wrappedValue.insert(b.num) }
+                } label: {
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Text(b.label).font(.system(size: 20, weight: .bold, design: .rounded))
+                                    .foregroundColor(on ? Theme.mint : .white)
+                                Text("• \(b.mhz) MHz").font(.system(size: 15)).foregroundColor(Theme.secondaryText)
+                                Pill(text: b.duplex, fg: Color.white.opacity(0.7), bg: Color.white.opacity(0.1))
+                                let tc = tagColors(b.tag)
+                                Pill(text: b.tag, fg: tc.0, bg: tc.1)
+                                if near > 0 {
+                                    Pill(text: near == 1 ? "قناة قربك" : (near == 2 ? "قناتان قربك" : "\(near) قنوات قربك"),
+                                         fg: Theme.mint, bg: Theme.mint.opacity(0.18))
+                                }
+                            }
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .environment(\.layoutDirection, .leftToRight)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            Text(b.note).font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 26))
+                            .foregroundColor(on ? Theme.mint : Color.white.opacity(0.5))
+                    }
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if b.id != list.last?.id { Divider().background(Color.white.opacity(0.1)) }
+            }
+        }
+    }
+
+    private func channelRow(_ ch: HeardChannel) -> some View {
+        let t = Metric.rsrp.thresholds
+        let q = quality(ch.rsrp, excellent: t.0, good: t.1, fair: t.2)
+        let mhz = Int(ch.channel).flatMap { RouterSignalHelpers.mhz(band: ch.band, nr: ch.nr, channel: $0) }
+        return VStack(spacing: 10) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Pill(text: ch.nr ? "5G" : "4G", fg: ch.nr ? Theme.purple : Theme.mint, bg: (ch.nr ? Theme.purple : Theme.mint).opacity(0.2))
+                        Text(ch.label).font(.system(size: 16, weight: .bold)).foregroundColor(.white)
+                        if let mhz { Text(RouterSignalHelpers.mhzString(mhz)).font(.system(size: 14)).foregroundColor(Theme.secondaryText) }
+                    }
+                    .environment(\.layoutDirection, .leftToRight)
+                    HStack(spacing: 6) {
+                        if ch.serving { Pill(text: "● خليتك عليها", fg: Theme.mint, bg: Theme.mint.opacity(0.18)) }
+                        Text("قناة \(ch.channel) • \(RouterSignalHelpers.cellsText(ch.cells.count))")
+                            .font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+                    }
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text(ch.rsrp.map { "\(Int($0))" } ?? "--").font(.system(size: 28, weight: .bold, design: .rounded)).foregroundColor(.white)
+                        Text("dBm").font(.system(size: 13, weight: .semibold)).foregroundColor(q?.color ?? Theme.secondaryText)
+                    }
+                    .environment(\.layoutDirection, .leftToRight)
+                    HStack(spacing: 4) {
+                        Text(q?.text ?? "—").font(.system(size: 13, weight: .semibold)).foregroundColor(q?.color ?? Theme.secondaryText)
+                        Image(systemName: "chevron.down").font(.system(size: 11)).foregroundColor(Theme.mint)
+                    }
+                }
+            }
+            TickMeter(fraction: ch.rsrp.map { min(1, max(0, ($0 + 125) / 60)) } ?? 0, color: q?.color ?? Theme.green)
+        }
+        .padding(.vertical, 8)
+    }
+}
+
+extension RouterSignalHelpers {
+    static func channelCount(_ n: Int) -> String {
+        switch n {
+        case 0: return "ما فيه قنوات"
+        case 1: return "قناة وحدة"
+        case 2: return "قناتين"
+        case 3: return "ثلاث قنوات"
+        case 4: return "أربع قنوات"
+        default: return "\(n) قنوات"
+        }
+    }
+}
+
+struct TickMeter: View {
+    let fraction: Double
+    let color: Color
+    var count = 40
+
+    var body: some View {
+        GeometryReader { g in
+            let step = g.size.width / CGFloat(count - 1)
+            let marker = Int((fraction * Double(count - 1)).rounded())
+            ZStack(alignment: .leading) {
+                ForEach(0..<count, id: \.self) { i in
+                    let major = i % 4 == 0
+                    let filled = i >= marker
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(i == marker ? color : (filled ? color.opacity(0.75) : Color.white.opacity(0.25)))
+                        .frame(width: i == marker ? 4 : 2, height: i == marker ? 22 : (major ? 16 : 10))
+                        .offset(x: CGFloat(i) * step - (i == marker ? 2 : 1))
+                }
+            }
+            .frame(height: 22, alignment: .bottom)
+        }
+        .frame(height: 22)
+        .environment(\.layoutDirection, .leftToRight)
+    }
+}
+
+// MARK: - خلايا القناة + التثبيت على خلية
+
+struct ChannelCellsSheet: View {
+    @EnvironmentObject var router: RouterController
+    @Environment(\.presentationMode) private var presentationMode
+    let channel: HeardChannel
+    @State private var confirmPCI: String?
+
+    var body: some View {
+        ZStack {
+            GlassBackground()
+            ScreenScroll {
+                ScreenHeader(title: "\(channel.label) • قناة \(channel.channel)", subtitle: channel.nr ? "5G" : "4G") {
+                    Button("تم") { presentationMode.wrappedValue.dismiss() }.buttonStyle(SecondaryGlassButtonStyle())
+                }
+                GlassCard(title: "الخلايا على هالقناة", icon: "dot.radiowaves.left.and.right") {
+                    ForEach(Array(channel.cells.enumerated()), id: \.offset) { _, c in
+                        let pci = c["pci"] ?? c["nrpci"] ?? "—"
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("PCI \(pci)").font(.system(size: 16, weight: .bold)).foregroundColor(.white)
+                                Text([c["rsrp"].map { "RSRP \($0)" }, c["sinr"].map { "SINR \($0)" }, c["rsrq"].map { "RSRQ \($0)" }]
+                                        .compactMap { $0 }.joined(separator: " • "))
+                                    .font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                                    .environment(\.layoutDirection, .leftToRight)
+                            }
+                            Spacer()
+                            Button("ثبّت عليها") { confirmPCI = pci }
+                                .buttonStyle(SecondaryGlassButtonStyle())
+                                .disabled(Int(pci) == nil || Int(channel.band) == nil)
+                        }
+                        .padding(10)
+                        .glass(cornerRadius: 14)
+                    }
+                    if let st = router.lockStatus { Text(st).font(.footnote).foregroundColor(.white) }
+                    Text("التثبيت على خلية يخلي الراوتر يتصل عليها بس. إذا ضعفت بينقطع النت، فكّه من \"إلغاء التثبيت\".")
+                        .font(.footnote).foregroundColor(Theme.secondaryText)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .environment(\.layoutDirection, .rightToLeft)
+        .confirmationDialog("تثبّت الراوتر على PCI \(confirmPCI ?? "")؟", isPresented: Binding(get: { confirmPCI != nil }, set: { if !$0 { confirmPCI = nil } }),
+                            titleVisibility: .visible) {
+            Button("ثبّت") {
+                guard let pci = confirmPCI, let b = Int(channel.band) else { return }
+                let side = RouterController.LockSide(mode: "2", bands: [b], freq: channel.channel, pci: pci)
+                Task {
+                    if channel.nr { await router.applyLock(lte: router.lockLTE, nr: side) }
+                    else { await router.applyLock(lte: side, nr: router.lockNR) }
+                }
+            }
+            Button("إلغاء", role: .cancel) {}
+        }
+    }
+}
