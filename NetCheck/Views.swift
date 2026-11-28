@@ -185,7 +185,6 @@ struct GaugeView: View {
                 ctx.fill(Path(ellipseIn: CGRect(x: 115, y: 115, width: 10, height: 10)), with: .color(Theme.base))
             }
             .frame(width: 240, height: 240)
-            .animation(.linear(duration: 0.1), value: fraction)
             VStack(spacing: 2) {
                 Text(String(format: value >= 100 ? "%.1f" : "%.2f", value))
                     .font(.system(size: 34, weight: .bold, design: .rounded))
@@ -229,6 +228,7 @@ struct SpeedView: View {
     @State private var showResults = false
     @State private var showServers = false
     @AppStorage("gaugeMax") private var gaugeMax = 1000.0
+    @State private var smoother = GaugeSmoother()
 
     var body: some View {
         ScreenScroll {
@@ -348,7 +348,11 @@ struct SpeedView: View {
 
     private var gaugeCard: some View {
         VStack(spacing: 6) {
-            GaugeView(value: gaugeValue, caption: "Mbps · \(tester.phase == .upload ? "رفع" : tester.phaseTitle)", maxValue: gaugeMax)
+            // 120Hz: الإبرة تنزلق بين القراءات بدل ما تقفز
+            TimelineView(.animation) { ctx in
+                GaugeView(value: smoother.next(target: gaugeValue, at: ctx.date),
+                          caption: "Mbps · \(tester.phase == .upload ? "رفع" : tester.phaseTitle)", maxValue: gaugeMax)
+            }
             Picker("", selection: $gaugeMax) {
                 Text("500").tag(500.0)
                 Text("1000").tag(1000.0)
@@ -1552,5 +1556,21 @@ struct CustomDNSCard: View {
             Text("اللي تضيفه ينحفظ، ويدخل في \"اختبر كل سيرفرات DNS\" مع الباقي.")
                 .font(.footnote).foregroundColor(Theme.secondaryText)
         }
+    }
+}
+
+/// يلحّق الرقم المعروض بالقراءة الحقيقية بنعومة على كل فريم (60–120Hz)
+final class GaugeSmoother {
+    private var shown: Double = 0
+    private var last = Date()
+
+    func next(target: Double, at now: Date) -> Double {
+        let dt = min(max(now.timeIntervalSince(last), 0), 0.1)
+        last = now
+        // يوصل للقيمة الجديدة خلال ~0.12 ثانية بدون تأخير ملحوظ
+        let k = 1 - exp(-dt / 0.04)
+        shown += (target - shown) * k
+        if abs(target - shown) < 0.01 { shown = target }
+        return shown
     }
 }

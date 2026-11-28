@@ -30,6 +30,7 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         UIUserInterfaceStyle: Dark
+        CADisableMinimumFrameDurationOnPhone: true
         NSLocationWhenInUseUsageDescription: "يحتاج التطبيق موقعك والبوصلة عشان يعرض الأبراج حولك ويوجّه الأنتينا"
         NSLocalNetworkUsageDescription: "يحتاج التطبيق يفحص الراوتر والبلايستيشن على شبكتك"
         NSAppTransportSecurity:
@@ -68,6 +69,7 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         UIUserInterfaceStyle: Dark
+        CADisableMinimumFrameDurationOnPhone: true
         ITSAppUsesNonExemptEncryption: false
         NSLocationWhenInUseUsageDescription: "يحتاج التطبيق موقعك والبوصلة عشان يعرض الأبراج حولك ويوجّه الأنتينا"
         NSLocalNetworkUsageDescription: "يحتاج التطبيق يفحص الراوتر والبلايستيشن على شبكتك"
