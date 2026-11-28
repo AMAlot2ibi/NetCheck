@@ -29,6 +29,7 @@ enum AppTab: Int, CaseIterable {
 
 struct RootView: View {
     @EnvironmentObject var router: RouterController
+    @EnvironmentObject var store: StoreManager
 
     private var tab: AppTab { AppTab(rawValue: router.selectedTab) ?? .speed }
 
@@ -38,13 +39,16 @@ struct RootView: View {
             Group {
                 switch tab {
                 case .speed: SpeedView()
-                case .playstation: PlayStationView()
-                case .dns: DNSView()
+                case .playstation: LockedGate { PlayStationView() }
+                case .dns: LockedGate { DNSView() }
                 case .router: RouterView()
-                case .map: PingMapScreen()
+                case .map: LockedGate { PingMapScreen() }
                 }
             }
             .transition(.opacity)
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            TrialBanner().padding(.horizontal, 20)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !(tab == .router && router.fullScreen) {
@@ -220,6 +224,7 @@ struct RegionPicker: View {
 struct SpeedView: View {
     @EnvironmentObject var tester: SpeedTester
     @EnvironmentObject var router: RouterController
+    @EnvironmentObject var store: StoreManager
     @Environment(\.horizontalSizeClass) private var hSize
     @State private var showResults = false
     @State private var showServers = false
@@ -239,11 +244,22 @@ struct SpeedView: View {
                     .buttonStyle(SecondaryGlassButtonStyle())
                 }
             }
+            #if STORE
+            HStack(spacing: 8) {
+                Image(systemName: "server.rack").foregroundColor(Theme.cyan)
+                Text(store.premium && !PremiumServers.servers.isEmpty ? "سيرفرات NetCheck (الأفضل)" : "سيرفر Cloudflare (الأقرب)")
+                    .font(.system(size: 14, weight: .semibold)).foregroundColor(.white)
+                Spacer()
+            }
+            .padding(12)
+            .glass(cornerRadius: 16)
+            #else
             operatorPicker
                 .disabled(tester.isRunning)
             RegionPicker(selection: $tester.region)
                 .disabled(tester.isRunning)
             serverRow
+            #endif
 
             if hSize == .regular {
                 HStack(alignment: .top, spacing: 16) {
@@ -269,11 +285,15 @@ struct SpeedView: View {
                 .font(.footnote)
                 .foregroundColor(Theme.secondaryText)
 
-            LazyVGrid(columns: twoColumns(hSize == .regular), alignment: .leading, spacing: 16) {
-                BufferbloatCard()
-                PingMonitorCard()
+            LockedGate {
+                LazyVGrid(columns: twoColumns(hSize == .regular), alignment: .leading, spacing: 16) {
+                    BufferbloatCard()
+                    PingMonitorCard()
+                }
             }
         }
+        .onAppear { tester.premium = store.premium }
+        .onReceive(store.$purchased) { _ in tester.premium = store.premium }
         .task { await tester.detectOperator(plmn: router.plmnNumeric) }
         .onChange(of: router.plmnNumeric) { p in Task { await tester.detectOperator(plmn: p) } }
         .sheet(isPresented: $showResults) { SpeedResultsView().environmentObject(tester) }
@@ -786,6 +806,7 @@ struct DNSRow: View {
 
 struct RouterView: View {
     @EnvironmentObject var router: RouterController
+    @EnvironmentObject var store: StoreManager
     @AppStorage("routerIP") private var routerIP = "192.168.8.1"
     @AppStorage("dns1") private var dns1 = "1.1.1.1"
     @AppStorage("dns2") private var dns2 = "1.0.0.1"
@@ -870,6 +891,7 @@ struct RouterView: View {
                     }
                     .buttonStyle(SecondaryGlassButtonStyle())
                     .accessibilityLabel("متقدم")
+                    #if !STORE
                     Button { showLog = true } label: {
                         Image(systemName: router.recording ? "record.circle.fill" : "record.circle")
                             .foregroundColor(router.recording ? .red : .white)
@@ -877,6 +899,7 @@ struct RouterView: View {
                     }
                     .buttonStyle(SecondaryGlassButtonStyle())
                     .accessibilityLabel("سجل الأوامر")
+                    #endif
                     Button { router.open(ip: ip) } label: {
                         Image(systemName: "arrow.clockwise").frame(width: 20)
                     }
@@ -887,6 +910,7 @@ struct RouterView: View {
 
             RouterCredentialsCard()
 
+            if store.unlocked {
             GlassCard {
                 Button {
                     withAnimation(.easeInOut(duration: 0.25)) { showDNS.toggle() }
@@ -939,6 +963,8 @@ struct RouterView: View {
                 }
             }
 
+            }
+
             Button { showSignal = true } label: {
                 HStack {
                     Image(systemName: "antenna.radiowaves.left.and.right").foregroundColor(Theme.cyan)
@@ -957,6 +983,10 @@ struct RouterView: View {
             }
             .buttonStyle(.plain)
 
+            if !store.unlocked {
+                PaywallView().frame(maxWidth: .infinity).glass(cornerRadius: 24)
+            }
+
             if let s = router.status {
                 Text(s)
                     .font(.footnote)
@@ -965,6 +995,7 @@ struct RouterView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+                        if store.unlocked {
                         Button { showWiFi = true } label: {
                             HStack {
                                 Image(systemName: "wifi").foregroundColor(Theme.cyan)
@@ -1013,6 +1044,7 @@ struct RouterView: View {
                             .glass(cornerRadius: 24)
                         }
                         .buttonStyle(.plain)
+                        }
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 12)
@@ -1028,6 +1060,7 @@ struct RouterView: View {
         .fullScreenCover(isPresented: $showSignal) {
             RouterSignalView()
                 .environmentObject(router)
+                .environmentObject(store)
         }
         .fullScreenCover(isPresented: $showAlign) {
             AntennaAlignView()

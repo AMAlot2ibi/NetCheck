@@ -5,6 +5,7 @@ import UIKit
 
 struct RouterSignalView: View {
     @EnvironmentObject var router: RouterController
+    @EnvironmentObject var store: StoreManager
     @Environment(\.presentationMode) private var presentationMode
     @AppStorage("signalTab") private var tab = 0
 
@@ -15,11 +16,13 @@ struct RouterSignalView: View {
         ZStack(alignment: .bottom) {
             GlassBackground()
             Group {
-                if tab == 0 { SignalTab(close: close) } else { BandsTab(close: close) }
+                if tab == 0 || !store.unlocked { SignalTab(close: close) } else { BandsTab(close: close) }
             }
-            tabBar
-                .padding(.horizontal, 16)
-                .padding(.bottom, 6)
+            if store.unlocked {
+                tabBar
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 6)
+            }
         }
         .preferredColorScheme(.dark)
         .environment(\.layoutDirection, .rightToLeft)

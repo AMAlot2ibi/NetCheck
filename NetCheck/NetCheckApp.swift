@@ -8,6 +8,7 @@ struct NetCheckApp: App {
     @StateObject private var playstation = PlayStationModel()
     @StateObject private var mtu = MTUTester()
     @StateObject private var dns = DNSBenchmark()
+    @StateObject private var store = StoreManager()
 
     var body: some Scene {
         WindowGroup {
@@ -18,6 +19,7 @@ struct NetCheckApp: App {
                 .environmentObject(playstation)
                 .environmentObject(mtu)
                 .environmentObject(dns)
+                .environmentObject(store)
         }
     }
 }

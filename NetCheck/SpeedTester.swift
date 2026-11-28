@@ -413,6 +413,8 @@ final class SpeedTester: ObservableObject {
         didSet { UserDefaults.standard.set(operatorChoice.rawValue, forKey: "speedOperator"); if oldValue != operatorChoice { selectedServer = nil; servers = [] } }
     }
     @Published var detectedOperator: SpeedOperator?
+    /// نسخة المتجر: بعد الشراء = سيرفراتنا الخاصة، قبلها Cloudflare
+    @Published var premium = false
     @Published var servers: [OoklaDirectory.Entry] = []
     @Published var loadingServers = false
     @Published var selectedServer: OoklaDirectory.Entry? = {
@@ -522,6 +524,22 @@ final class SpeedTester: ObservableObject {
 
     /// الترتيب: سيرفرات Speedtest في المدينة ← سيرفر نتفلكس في نفس المدينة ← Cloudflare
     private func resolveServer() async -> SpeedServer {
+        #if STORE
+        if premium, !PremiumServers.servers.isEmpty {
+            serverLabel = "يدور أقرب سيرفر..."
+            var best: (SpeedServer, Double)?
+            for srv in PremiumServers.servers {
+                if let ms = await TCPPing.best(host: srv.pingHost, port: srv.pingPort, tries: 2), ms < (best?.1 ?? .infinity) { best = (srv, ms) }
+            }
+            if let b = best { return b.0 }
+        }
+        return .cloudflare
+        #else
+        return await resolveServerPersonal()
+        #endif
+    }
+
+    private func resolveServerPersonal() async -> SpeedServer {
         // سيرفر اخترته بنفسك
         if let sel = selectedServer {
             serverLabel = "أجرب \(sel.label)..."

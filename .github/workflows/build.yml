@@ -45,6 +45,20 @@ jobs:
           grep -q "BUILD SUCCEEDED" build.log
           test -f build/Build/Products/Release-iphoneos/NetCheck.app/NetCheck
 
+      - name: Build store edition (test, unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project NetCheck.xcodeproj -scheme NetCheckStore \
+            -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath buildstore \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS="STORE STOREDEV" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} MARKETING_VERSION=1.0 \
+            build | tee buildstore.log | grep -E "error:|BUILD" || true
+          grep -q "BUILD SUCCEEDED" buildstore.log
+          test -d buildstore/Build/Products/Release-iphoneos/NetCheckStore.app
+
       - name: Show Info.plist
         run: plutil -p build/Build/Products/Release-iphoneos/NetCheck.app/Info.plist | grep -A6 -E "UILaunchScreen|UIDeviceFamily|MinimumOS|InterfaceOrientations"
 
@@ -53,7 +67,10 @@ jobs:
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/NetCheck.app Payload/
           zip -qry NetCheck.ipa Payload
-          ls -lh NetCheck.ipa
+          rm -rf Payload && mkdir -p Payload
+          cp -R buildstore/Build/Products/Release-iphoneos/NetCheckStore.app Payload/
+          zip -qry NetCheckStore-test.ipa Payload
+          ls -lh *.ipa
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -66,11 +83,15 @@ jobs:
         with:
           tag_name: build-${{ github.run_number }}
           name: NetCheck build ${{ github.run_number }}
-          files: NetCheck.ipa
+          files: |
+            NetCheck.ipa
+            NetCheckStore-test.ipa
 
       - name: Upload build log on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: build.log
+          path: |
+            build.log
+            buildstore.log
