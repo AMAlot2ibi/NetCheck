@@ -287,8 +287,7 @@ struct SignalTab: View {
             }
         } else if hasNR || !nrEntries.isEmpty {
             let e = nrEntries.first
-            SectionTitle(text: "قناة الجيل الخامس" + (e.map { " · " + $0.label.uppercased() } ?? "") + (layers.map { " · " + $0 } ?? ""),
-                         color: Theme.purple)
+            SectionTitle(text: nrTitle(e), color: Theme.purple)
             nrRows(router.value(["nrrsrp", "nr_rsrp"]), router.value(["nrsinr", "nr_sinr"]), router.value(["nrrsrq", "nr_rsrq"]),
                    router.value(["nrcqi0", "nrcqi", "nr_cqi", "nrdlcqi", "nr_cqi0"]),
                    RouterSignalHelpers.mcs(router.value(["nrdlmcs", "nr_dl_mcs", "nrmcs", "nr_mcs"])),
@@ -299,7 +298,6 @@ struct SignalTab: View {
                     .frame(maxWidth: .infinity)
             }
         }
-            }
     }
 
     private var towerCard: some View {
@@ -340,6 +338,13 @@ struct SignalTab: View {
         func pick(_ word: String) -> String? { c.first { $0.key.lowercased().contains(word) }?.value }
         return ["rsrp": pick("rsrp"), "sinr": pick("sinr"), "rsrq": pick("rsrq"), "cqi": pick("cqi"), "mcs": pick("mcs"), "bler": pick("bler")]
             .compactMapValues { $0 }
+    }
+
+    private func nrTitle(_ e: BandEntry?) -> String {
+        var t = "قناة الجيل الخامس"
+        if let e { t += " · " + e.label.uppercased() }
+        if let l = layers { t += " · " + l }
+        return t
     }
 
     private func secTitle(_ c: SecCell, _ i: Int) -> String {
