@@ -296,7 +296,10 @@ struct SpeedView: View {
                 }
             }
         }
-        .onAppear { tester.premium = store.premium }
+        .onAppear {
+            tester.premium = store.premium
+            if tester.operatorChoice != .auto { tester.operatorChoice = .auto }
+        }
         .onReceive(store.$purchased) { _ in tester.premium = store.premium }
         .task { await tester.detectOperator(plmn: router.plmnNumeric) }
         .onChange(of: router.plmnNumeric) { p in Task { await tester.detectOperator(plmn: p) } }
@@ -306,7 +309,7 @@ struct SpeedView: View {
 
     private var operatorPicker: some View {
         HStack(spacing: 8) {
-            ForEach([SpeedOperator.auto, .stc, .mobily, .zain]) { op in
+            ForEach([SpeedOperator.auto]) { op in
                 let on = tester.operatorChoice == op
                 Button {
                     withAnimation(.easeOut(duration: 0.2)) { tester.operatorChoice = op }
@@ -357,18 +360,11 @@ struct SpeedView: View {
                 DualSpeedPanel(down: tester.phase == .download ? smoother.next(target: tester.liveMbps, at: ctx.date) : tester.downloadMbps,
                                up: tester.phase == .upload ? upSmoother.next(target: tester.liveMbps, at: ctx.date) : tester.uploadMbps,
                                ping: tester.pingMs, jitter: tester.jitterMs,
-                               active: tester.phase, maxValue: gaugeMax)
+                               active: tester.phase, maxValue: 0)
             }
             HStack(spacing: 8) {
                 Text(tester.phaseTitle).font(.system(size: 12, weight: .semibold)).foregroundColor(.white)
                 Spacer()
-                Picker("", selection: $gaugeMax) {
-                    Text("500").tag(500.0)
-                    Text("1000").tag(1000.0)
-                    Text("1500").tag(1500.0)
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 200)
             }
             Text(tester.serverLabel ?? (tester.region == .auto ? "Cloudflare (الأقرب)" : "سيرفر \(tester.region.title)"))
                 .font(.system(size: 12))
@@ -1594,6 +1590,13 @@ struct DualSpeedPanel: View {
     let active: SpeedTester.Phase
     let maxValue: Double
 
+    /// الشريط يكبر تلقائي: 500 ثم 1000 ثم 2000
+    private func scale(_ v: Double?) -> Double {
+        if maxValue > 0 { return maxValue }
+        let x = v ?? 0
+        return x <= 500 ? 500 : (x <= 1000 ? 1000 : 2000)
+    }
+
     private func fmt(_ v: Double?) -> String {
         guard let v else { return "—" }
         return String(format: v >= 100 ? "%.1f" : "%.2f", v)
@@ -1619,7 +1622,7 @@ struct DualSpeedPanel: View {
             GeometryReader { g in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.white.opacity(0.1))
-                    Capsule().fill(tint).frame(width: g.size.width * CGFloat(min(1, max(0, (v ?? 0) / maxValue))))
+                    Capsule().fill(tint).frame(width: g.size.width * CGFloat(min(1, max(0, (v ?? 0) / scale(v)))))
                 }
                 .environment(\.layoutDirection, .leftToRight)
             }
