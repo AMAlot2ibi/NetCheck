@@ -860,6 +860,8 @@ struct R1Panel: View {
                     .glass(cornerRadius: 16)
             }
 
+            if r1.isR1 { R1DoctorCard() }
+
             R1MapView(home: home, radiusKm: radiusKm, servers: r1.servers, decisions: r1.decisions,
                       onSetHome: { c in
                           homeLat = c.latitude
