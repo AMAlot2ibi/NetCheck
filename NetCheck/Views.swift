@@ -36,19 +36,24 @@ struct RootView: View {
     var body: some View {
         ZStack {
             GlassBackground()
-            Group {
-                switch tab {
-                case .speed: SpeedView()
-                case .playstation: LockedGate { PlayStationView() }
-                case .dns: LockedGate { DNSView() }
-                case .router: RouterView()
-                case .map: LockedGate { PingMapScreen() }
+            VStack(spacing: 0) {
+                #if STORE
+                TrialBanner()
+                    .padding(.horizontal, 20)
+                    .fixedSize(horizontal: false, vertical: true)
+                #endif
+                Group {
+                    switch tab {
+                    case .speed: SpeedView()
+                    case .playstation: LockedGate { PlayStationView() }
+                    case .dns: LockedGate { DNSView() }
+                    case .router: RouterView()
+                    case .map: LockedGate { PingMapScreen() }
+                    }
                 }
+                .frame(maxHeight: .infinity, alignment: .top)
+                .transition(.opacity)
             }
-            .transition(.opacity)
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            TrialBanner().padding(.horizontal, 20)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !(tab == .router && router.fullScreen) {
@@ -229,6 +234,7 @@ struct SpeedView: View {
     @State private var showServers = false
     @AppStorage("gaugeMax") private var gaugeMax = 1000.0
     @State private var smoother = GaugeSmoother()
+    @State private var upSmoother = GaugeSmoother()
 
     var body: some View {
         ScreenScroll {
@@ -265,13 +271,11 @@ struct SpeedView: View {
                 HStack(alignment: .top, spacing: 16) {
                     gaugeCard
                     VStack(spacing: 16) {
-                        metrics
                         startButton
                     }
                 }
             } else {
                 gaugeCard
-                metrics
                 startButton
             }
 
@@ -347,28 +351,33 @@ struct SpeedView: View {
     }
 
     private var gaugeCard: some View {
-        VStack(spacing: 6) {
-            // 120Hz: الإبرة تنزلق بين القراءات بدل ما تقفز
+        VStack(spacing: 10) {
+            // 120Hz: الأرقام تنزلق بين القراءات بدل ما تقفز
             TimelineView(.animation) { ctx in
-                GaugeView(value: smoother.next(target: gaugeValue, at: ctx.date),
-                          caption: "Mbps · \(tester.phase == .upload ? "رفع" : tester.phaseTitle)", maxValue: gaugeMax)
+                DualSpeedPanel(down: tester.phase == .download ? smoother.next(target: tester.liveMbps, at: ctx.date) : tester.downloadMbps,
+                               up: tester.phase == .upload ? upSmoother.next(target: tester.liveMbps, at: ctx.date) : tester.uploadMbps,
+                               ping: tester.pingMs, jitter: tester.jitterMs,
+                               active: tester.phase, maxValue: gaugeMax)
             }
-            Picker("", selection: $gaugeMax) {
-                Text("500").tag(500.0)
-                Text("1000").tag(1000.0)
-                Text("1500").tag(1500.0)
+            HStack(spacing: 8) {
+                Text(tester.phaseTitle).font(.system(size: 12, weight: .semibold)).foregroundColor(.white)
+                Spacer()
+                Picker("", selection: $gaugeMax) {
+                    Text("500").tag(500.0)
+                    Text("1000").tag(1000.0)
+                    Text("1500").tag(1500.0)
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 200)
             }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 260)
             Text(tester.serverLabel ?? (tester.region == .auto ? "Cloudflare (الأقرب)" : "سيرفر \(tester.region.title)"))
                 .font(.system(size: 12))
                 .foregroundColor(Theme.secondaryText)
                 .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 18)
-        .padding(.horizontal, 16)
-        .glass(cornerRadius: 32)
+        .padding(14)
+        .glass(cornerRadius: 28)
     }
 
     private var metrics: some View {
@@ -1572,5 +1581,80 @@ final class GaugeSmoother {
         shown += (target - shown) * k
         if abs(target - shown) < 0.01 { shown = target }
         return shown
+    }
+}
+
+// MARK: - لوحة السرعة المزدوجة (تحميل + رفع)
+
+struct DualSpeedPanel: View {
+    let down: Double?
+    let up: Double?
+    let ping: Double?
+    let jitter: Double?
+    let active: SpeedTester.Phase
+    let maxValue: Double
+
+    private func fmt(_ v: Double?) -> String {
+        guard let v else { return "—" }
+        return String(format: v >= 100 ? "%.1f" : "%.2f", v)
+    }
+
+    private func card(_ title: String, _ icon: String, _ v: Double?, _ tint: Color, on: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 12, weight: .bold))
+                Text(title).font(.system(size: 13, weight: .semibold))
+                Spacer()
+                if on { Circle().fill(tint).frame(width: 7, height: 7) }
+            }
+            .foregroundColor(tint)
+            Text(fmt(v))
+                .font(.system(size: 34, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .environment(\.layoutDirection, .leftToRight)
+            Text("Mbps").font(.system(size: 11)).foregroundColor(Theme.secondaryText)
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.1))
+                    Capsule().fill(tint).frame(width: g.size.width * CGFloat(min(1, max(0, (v ?? 0) / maxValue))))
+                }
+                .environment(\.layoutDirection, .leftToRight)
+            }
+            .frame(height: 6)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity)
+        .glass(cornerRadius: 18, highlighted: on)
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                card("تحميل", "arrow.down", down, Theme.cyan, on: active == .download)
+                card("رفع", "arrow.up", up, Theme.purple, on: active == .upload)
+            }
+            HStack {
+                stat("بنق", ping, active == .ping)
+                Divider().frame(height: 24).background(Color.white.opacity(0.2))
+                stat("تذبذب", jitter, false)
+            }
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .glass(cornerRadius: 14)
+        }
+    }
+
+    private func stat(_ t: String, _ v: Double?, _ on: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text(t).font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+            Text(v.map { String(format: "%.0f", $0) } ?? "—")
+                .font(.system(size: 18, weight: .bold, design: .rounded)).monospacedDigit()
+                .foregroundColor(on ? Theme.orange : .white)
+            Text("ms").font(.system(size: 11)).foregroundColor(Theme.secondaryText)
+        }
+        .frame(maxWidth: .infinity)
     }
 }
