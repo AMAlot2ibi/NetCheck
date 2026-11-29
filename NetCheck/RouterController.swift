@@ -34,6 +34,9 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         cfg.preferences.javaScriptCanOpenWindowsAutomatically = true
         let hook = WKUserScript(source: Self.netLogHookJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
         cfg.userContentController.addUserScript(hook)
+        // تكبير وتصغير بحرية حتى لو الصفحة تمنعه
+        cfg.ignoresViewportScaleLimits = true
+        cfg.userContentController.addUserScript(WKUserScript(source: Self.fitPageJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         let proxy = WeakScriptHandler()
         cfg.userContentController.add(proxy, name: "netlog")
         cfg.userContentController.add(proxy, name: "r1ping")
@@ -45,6 +48,20 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         webView.allowsBackForwardNavigationGestures = true
         proxy.target = self
     }
+
+    /// صفحات مثل الـ R1 أعرض من الشاشة وتنقص من اليمين: نخلي الصفحة كاملة تبان وتقدر تكبّر
+    static let fitPageJS = """
+    (function () {
+      function fit() {
+        var w = Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0);
+        if (w <= window.innerWidth + 8) return;
+        var m = document.querySelector('meta[name="viewport"]');
+        if (!m) { m = document.createElement('meta'); m.name = 'viewport'; document.head.appendChild(m); }
+        m.content = 'width=' + Math.min(Math.max(w, 1000), 1600) + ', minimum-scale=0.2, maximum-scale=5, user-scalable=yes';
+      }
+      fit(); setTimeout(fit, 800); setTimeout(fit, 2500);
+    })();
+    """
 
     // MARK: سجل الأوامر (عشان نعرف أوامر صفحة الراوتر، مثل Geo-Filter في NetDuma)
 
