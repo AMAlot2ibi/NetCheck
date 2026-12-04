@@ -168,10 +168,10 @@ struct PaywallView: View {
     var body: some View {
         VStack(spacing: 16) {
             Image(systemName: "lock.open.fill")
-                .font(.system(size: 44))
+                .font(.pulse(size: 44))
                 .foregroundColor(Theme.mint)
             Text(store.access == .expired ? "انتهت التجربة المجانية" : "جرّب كل المزايا مجانًا")
-                .font(.system(size: 24, weight: .bold)).foregroundColor(.white)
+                .font(.pulse(size: 24, weight: .bold)).foregroundColor(.white)
                 .multilineTextAlignment(.center)
             VStack(alignment: .leading, spacing: 8) {
                 feature("antenna.radiowaves.left.and.right", "إشارة الراوتر ودمج الترددات وقفل الأبراج")
@@ -192,7 +192,7 @@ struct PaywallView: View {
                 .buttonStyle(PrimaryGlassButtonStyle())
                 .disabled(store.busy)
                 Text("مجانًا \(StoreManager.trialDays) أيام بكل المزايا. بعدها تقفل المزايا المدفوعة (يبقى اختبار السرعة العادي مجاني) لين تشتري النسخة الكاملة \(fullPrice) مرة وحدة. ما فيه أي خصم تلقائي.")
-                    .font(.footnote).foregroundColor(Theme.secondaryText).multilineTextAlignment(.center)
+                    .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText).multilineTextAlignment(.center)
             }
 
             Button {
@@ -210,12 +210,12 @@ struct PaywallView: View {
                     .buttonStyle(SecondaryGlassButtonStyle())
             }
             if store.busy { ProgressView().tint(.white) }
-            if let m = store.message { Text(m).font(.footnote).foregroundColor(.white).multilineTextAlignment(.center) }
+            if let m = store.message { Text(m).font(.pulse(size: 13)).foregroundColor(.white).multilineTextAlignment(.center) }
             HStack(spacing: 14) {
                 Link("سياسة الخصوصية", destination: Legal.privacyURL)
                 Link("شروط الاستخدام", destination: Legal.termsURL)
             }
-            .font(.footnote)
+            .font(.pulse(size: 13))
             .foregroundColor(Theme.cyan)
         }
         .padding(20)
@@ -225,7 +225,7 @@ struct PaywallView: View {
     private func feature(_ icon: String, _ text: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: icon).foregroundColor(Theme.cyan).frame(width: 24)
-            Text(text).font(.system(size: 14)).foregroundColor(.white)
+            Text(text).font(.pulse(size: 14)).foregroundColor(.white)
             Spacer(minLength: 0)
         }
     }
@@ -266,7 +266,7 @@ struct TrialBanner: View {
                     Spacer()
                     Text("اشترِ").fontWeight(.bold)
                 }
-                .font(.system(size: 12, weight: .semibold))
+                .font(.pulse(size: 12, weight: .semibold))
                 .foregroundColor(.white)
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 .glassCapsule()

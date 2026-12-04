@@ -51,8 +51,8 @@ struct RouterSignalView: View {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { tab = i }
                 } label: {
                     VStack(spacing: 3) {
-                        Image(systemName: tabs[i].1).font(.system(size: 19, weight: .semibold))
-                        Text(tabs[i].0).font(.system(size: 11, weight: .medium))
+                        Image(systemName: tabs[i].1).font(.pulse(size: 19, weight: .semibold))
+                        Text(tabs[i].0).font(.pulse(size: 11, weight: .medium))
                     }
                     .foregroundColor(on ? Theme.mint : Color.white.opacity(0.65))
                     .frame(maxWidth: .infinity)
@@ -159,15 +159,15 @@ struct MetricRow: View {
         let f = v.map { min(1, max(0, ($0 - lo) / (hi - lo))) } ?? 0
         VStack(spacing: 8) {
             HStack {
-                Text(metric.title).font(.system(size: 14)).foregroundColor(Theme.secondaryText)
+                Text(metric.title).font(.pulse(size: 14)).foregroundColor(Theme.secondaryText)
                 Spacer()
                 Text(metric.format(raw) ?? "--")
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .font(.pulse(size: 18, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundColor(.white)
                     .environment(\.layoutDirection, .leftToRight)
                 Text(q?.text ?? "بانتظار الإشارة")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.pulse(size: 13, weight: .semibold))
                     .foregroundColor(q?.color ?? Theme.secondaryText)
                     .frame(width: 92, alignment: .trailing)
             }
@@ -184,7 +184,7 @@ struct SectionTitle: View {
     var body: some View {
         HStack(spacing: 10) {
             Rectangle().fill(color.opacity(0.35)).frame(height: 1)
-            Text(text).font(.system(size: 15, weight: .semibold)).foregroundColor(color).fixedSize()
+            Text(text).font(.pulse(size: 15, weight: .semibold)).foregroundColor(color).fixedSize()
             Rectangle().fill(color.opacity(0.35)).frame(height: 1)
         }
         .padding(.vertical, 4)
@@ -234,12 +234,12 @@ struct SignalTab: View {
                 Button("تم", action: close).buttonStyle(SecondaryGlassButtonStyle())
             }
 
-            if let e = router.advancedError { Text(e).font(.footnote).foregroundColor(Theme.orange) }
+            if let e = router.advancedError { Text(e).font(.pulse(size: 13)).foregroundColor(Theme.orange) }
 
             GlassCard(highlighted: true) {
-                Text("الباندات الملتقطة").font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+                Text("الباندات الملتقطة").font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                 Text(summary)
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .font(.pulse(size: 30, weight: .bold, design: .rounded))
                     .foregroundColor(.white)
                     .environment(\.layoutDirection, .leftToRight)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -285,7 +285,7 @@ struct SignalTab: View {
                     blerRow(router.value(["nrbler", "nr_bler"]))
                 }
                 Text(secLine(c))
-                    .font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                    .font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
                     .frame(maxWidth: .infinity)
             }
         } else if hasNR || !nrEntries.isEmpty {
@@ -297,7 +297,7 @@ struct SignalTab: View {
                    router.value(["nrbler", "nr_bler", "nrdlbler", "nr_dl_bler", "bler"]))
             if let e {
                 Text("التردد \(e.freq) • \(RouterSignalHelpers.mhzText(e)) • عرض \(e.bw)")
-                    .font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                    .font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
                     .frame(maxWidth: .infinity)
             }
         }
@@ -328,7 +328,7 @@ struct SignalTab: View {
             }
             .buttonStyle(SecondaryGlassButtonStyle())
             Text("إذا أي قراءة طالعة \"--\"، انسخ التقرير وأرسله لي عشان أربطها.")
-                .font(.footnote).foregroundColor(Theme.secondaryText)
+                .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
         }
     }
 
@@ -374,10 +374,10 @@ struct SignalTab: View {
 
     private func blerRow(_ bler: String?) -> some View {
         HStack {
-            Text("الكتل التالفة (BLER)").font(.system(size: 14)).foregroundColor(Theme.secondaryText)
+            Text("الكتل التالفة (BLER)").font(.pulse(size: 14)).foregroundColor(Theme.secondaryText)
             Spacer()
             Text(bler.flatMap { signalValue($0) }.map { "\(Int($0))%" } ?? "--")
-                .font(.system(size: 18, weight: .bold, design: .rounded)).foregroundColor(.white)
+                .font(.pulse(size: 18, weight: .bold, design: .rounded)).foregroundColor(.white)
         }
         .padding(.vertical, 6)
     }
@@ -390,10 +390,10 @@ struct SignalTab: View {
         MetricRow(metric: .cqi, raw: cqi)
         MetricRow(metric: .mcs, raw: mcs)
         HStack {
-            Text("الكتل التالفة (BLER)").font(.system(size: 14)).foregroundColor(Theme.secondaryText)
+            Text("الكتل التالفة (BLER)").font(.pulse(size: 14)).foregroundColor(Theme.secondaryText)
             Spacer()
             Text(bler.flatMap { signalValue($0) }.map { "\(Int($0))%" } ?? "--")
-                .font(.system(size: 18, weight: .bold, design: .rounded)).foregroundColor(.white)
+                .font(.pulse(size: 18, weight: .bold, design: .rounded)).foregroundColor(.white)
         }
         .padding(.vertical, 6)
     }
@@ -549,7 +549,7 @@ struct Pill: View {
     let fg: Color
     let bg: Color
     var body: some View {
-        Text(text).font(.system(size: 12, weight: .semibold)).foregroundColor(fg)
+        Text(text).font(.pulse(size: 12, weight: .semibold)).foregroundColor(fg)
             .padding(.horizontal, 9).padding(.vertical, 4)
             .background(Capsule().fill(bg))
     }
@@ -653,8 +653,8 @@ struct BandsTab: View {
 
             Toggle(isOn: $autoApply) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("طبّق على الراوتر مباشرة").font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
-                    Text("بعد ثانيتين من آخر اختيار، ويقطع النت ثواني وهو يتصل").font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                    Text("طبّق على الراوتر مباشرة").font(.pulse(size: 15, weight: .semibold)).foregroundColor(.white)
+                    Text("بعد ثانيتين من آخر اختيار، ويقطع النت ثواني وهو يتصل").font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
                 }
             }
             .tint(Theme.mint)
@@ -663,7 +663,7 @@ struct BandsTab: View {
 
             if autoMode {
                 Label("الراوتر الحين على الاختيار التلقائي. الصح على الترددات اللي متصل عليها.", systemImage: "info.circle")
-                    .font(.footnote).foregroundColor(Theme.mint)
+                    .font(.pulse(size: 13)).foregroundColor(Theme.mint)
             }
 
             header("ترددات الجيل الخامس (5G NR)", "اختر ترددات 5G تندمج مع شبكة 4G (وضع NSA)", "bolt.fill")
@@ -688,7 +688,7 @@ struct BandsTab: View {
 
                 TimelineView(.periodic(from: .now, by: 5)) { ctx in
                     Text("آخر قراءة: قبل \(Int(ctx.date.timeIntervalSince(lastRead))) ثانية")
-                        .font(.footnote).foregroundColor(Theme.secondaryText)
+                        .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                         .frame(maxWidth: .infinity)
                 }
             }
@@ -696,7 +696,7 @@ struct BandsTab: View {
             Button { if !applied { confirmApply = true } } label: {
                 Label(pending != nil ? "يتطبق بعد ثواني..." : (applied ? "مثبّت في الراوتر" : "ثبّت في الراوتر"),
                       systemImage: applied ? "checkmark.seal.fill" : "square.and.arrow.down")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.pulse(size: 17, weight: .semibold))
                     .foregroundColor(applied ? Theme.mint : .white)
                     .frame(maxWidth: .infinity, minHeight: 54)
                     .glass(cornerRadius: 27, highlighted: !applied)
@@ -706,16 +706,16 @@ struct BandsTab: View {
 
             Button { confirmUnlock = true } label: {
                 Label("إلغاء التثبيت والعودة للاختيار التلقائي", systemImage: "lock.open")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.pulse(size: 15, weight: .semibold))
                     .foregroundColor(Color(red: 1, green: 0.45, blue: 0.6))
                     .frame(maxWidth: .infinity, minHeight: 50)
                     .glass(cornerRadius: 25)
             }
             .buttonStyle(.plain)
 
-            if let st = router.lockStatus { Text(st).font(.footnote).foregroundColor(.white) }
+            if let st = router.lockStatus { Text(st).font(.pulse(size: 13)).foregroundColor(.white) }
             Label("التثبيت يحصر الراوتر في الترددات المختارة، والإلغاء يرجّعه للتلقائي.", systemImage: "info.circle")
-                .font(.footnote).foregroundColor(Theme.secondaryText)
+                .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
 
             Color.clear.frame(height: 80)
         }
@@ -770,10 +770,10 @@ struct BandsTab: View {
 
     private func header(_ title: String, _ sub: String, _ icon: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon).font(.system(size: 20, weight: .semibold)).foregroundColor(Theme.mint)
+            Image(systemName: icon).font(.pulse(size: 20, weight: .semibold)).foregroundColor(Theme.mint)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 17, weight: .bold)).foregroundColor(.white)
-                Text(sub).font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+                Text(title).font(.pulse(size: 17, weight: .bold)).foregroundColor(.white)
+                Text(sub).font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
             }
             Spacer(minLength: 0)
         }
@@ -800,9 +800,9 @@ struct BandsTab: View {
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 6) {
-                                Text(b.label).font(.system(size: 20, weight: .bold, design: .rounded))
+                                Text(b.label).font(.pulse(size: 20, weight: .bold, design: .rounded))
                                     .foregroundColor(on ? Theme.mint : .white)
-                                Text("• \(b.mhz) MHz").font(.system(size: 15)).foregroundColor(Theme.secondaryText)
+                                Text("• \(b.mhz) MHz").font(.pulse(size: 15)).foregroundColor(Theme.secondaryText)
                                 Pill(text: b.duplex, fg: Color.white.opacity(0.7), bg: Color.white.opacity(0.1))
                                 let tc = tagColors(b.tag)
                                 Pill(text: b.tag, fg: tc.0, bg: tc.1)
@@ -818,11 +818,11 @@ struct BandsTab: View {
                             .minimumScaleFactor(0.7)
                             .environment(\.layoutDirection, .leftToRight)
                             .frame(maxWidth: .infinity, alignment: .trailing)
-                            Text(b.note).font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+                            Text(b.note).font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 26))
+                            .font(.pulse(size: 26))
                             .foregroundColor(on ? Theme.mint : Color.white.opacity(0.5))
                     }
                     .padding(.vertical, 12)
@@ -843,26 +843,26 @@ struct BandsTab: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Pill(text: ch.nr ? "5G" : "4G", fg: ch.nr ? Theme.purple : Theme.mint, bg: (ch.nr ? Theme.purple : Theme.mint).opacity(0.2))
-                        Text(ch.label).font(.system(size: 16, weight: .bold)).foregroundColor(.white)
-                        if let mhz { Text(RouterSignalHelpers.mhzString(mhz)).font(.system(size: 14)).foregroundColor(Theme.secondaryText) }
+                        Text(ch.label).font(.pulse(size: 16, weight: .bold)).foregroundColor(.white)
+                        if let mhz { Text(RouterSignalHelpers.mhzString(mhz)).font(.pulse(size: 14)).foregroundColor(Theme.secondaryText) }
                     }
                     .environment(\.layoutDirection, .leftToRight)
                     HStack(spacing: 6) {
                         if ch.serving { Pill(text: "● خليتك عليها", fg: Theme.mint, bg: Theme.mint.opacity(0.18)) }
                         Text("قناة \(ch.channel) • \(RouterSignalHelpers.cellsText(ch.cells.count))")
-                            .font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+                            .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                     }
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
-                        Text(ch.rsrp.map { "\(Int($0))" } ?? "--").font(.system(size: 28, weight: .bold, design: .rounded)).foregroundColor(.white)
-                        Text("dBm").font(.system(size: 13, weight: .semibold)).foregroundColor(q?.color ?? Theme.secondaryText)
+                        Text(ch.rsrp.map { "\(Int($0))" } ?? "--").font(.pulse(size: 28, weight: .bold, design: .rounded)).foregroundColor(.white)
+                        Text("dBm").font(.pulse(size: 13, weight: .semibold)).foregroundColor(q?.color ?? Theme.secondaryText)
                     }
                     .environment(\.layoutDirection, .leftToRight)
                     HStack(spacing: 4) {
-                        Text(q?.text ?? "—").font(.system(size: 13, weight: .semibold)).foregroundColor(q?.color ?? Theme.secondaryText)
-                        Image(systemName: "chevron.down").font(.system(size: 11)).foregroundColor(Theme.mint)
+                        Text(q?.text ?? "—").font(.pulse(size: 13, weight: .semibold)).foregroundColor(q?.color ?? Theme.secondaryText)
+                        Image(systemName: "chevron.down").font(.pulse(size: 11)).foregroundColor(Theme.mint)
                     }
                 }
             }
@@ -932,12 +932,12 @@ struct ChannelCellsSheet: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
-                                    Text("PCI \(pci)").font(.system(size: 16, weight: .bold)).foregroundColor(.white)
+                                    Text("PCI \(pci)").font(.pulse(size: 16, weight: .bold)).foregroundColor(.white)
                                     if c["serving"] == "1" { Pill(text: "متصل عليها", fg: Theme.mint, bg: Theme.mint.opacity(0.18)) }
                                 }
                                 Text([c["rsrp"].map { "RSRP \($0)" }, c["sinr"].map { "SINR \($0)" }, c["rsrq"].map { "RSRQ \($0)" }]
                                         .compactMap { $0 }.joined(separator: " • "))
-                                    .font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                                    .font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
                                     .environment(\.layoutDirection, .leftToRight)
                             }
                             Spacer()
@@ -948,9 +948,9 @@ struct ChannelCellsSheet: View {
                         .padding(10)
                         .glass(cornerRadius: 14)
                     }
-                    if let st = router.lockStatus { Text(st).font(.footnote).foregroundColor(.white) }
+                    if let st = router.lockStatus { Text(st).font(.pulse(size: 13)).foregroundColor(.white) }
                     Text("التثبيت على خلية يخلي الراوتر يتصل عليها بس. إذا ضعفت بينقطع النت، فكّه من \"إلغاء التثبيت\".")
-                        .font(.footnote).foregroundColor(Theme.secondaryText)
+                        .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                 }
             }
         }

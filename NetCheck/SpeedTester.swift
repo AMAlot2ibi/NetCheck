@@ -461,6 +461,8 @@ final class SpeedTester: ObservableObject {
     @Published var serverLabel: String?
     @Published var notice: String?
     @Published var pingMs: Double?
+    /// كل قراءة بنق أثناء الفحص (لشريط "نبض البنق")
+    @Published var pingSamples: [Double] = []
     @Published var jitterMs: Double?
     @Published var downloadMbps: Double?
     @Published var uploadMbps: Double?
@@ -495,7 +497,7 @@ final class SpeedTester: ObservableObject {
     }
 
     func run() async {
-        pingMs = nil; jitterMs = nil; downloadMbps = nil; uploadMbps = nil; notice = nil
+        pingMs = nil; jitterMs = nil; downloadMbps = nil; uploadMbps = nil; notice = nil; pingSamples = []
         do {
             phase = .finding
             serverLabel = region == .auto ? "يدور أقرب سيرفر لك..." : "يدور سيرفر في \(region.title)..."
@@ -591,7 +593,7 @@ final class SpeedTester: ObservableObject {
         var tcpSamples: [Double] = []
         for _ in 0..<15 {
             try Task.checkCancellation()
-            if let v = await TCPPing.once(host: server.pingHost, port: server.pingPort) { tcpSamples.append(v) }
+            if let v = await TCPPing.once(host: server.pingHost, port: server.pingPort) { tcpSamples.append(v); pingSamples.append(v) }
         }
         if tcpSamples.count >= 5 {
             pingMs = tcpSamples.median
@@ -617,6 +619,7 @@ final class SpeedTester: ObservableObject {
             let t0 = CFAbsoluteTimeGetCurrent()
             _ = try await session.data(from: url)
             samples.append((CFAbsoluteTimeGetCurrent() - t0) * 1000)
+            pingSamples.append(samples.last!)
         }
         pingMs = samples.median
         let diffs = zip(samples, samples.dropFirst()).map { abs($0 - $1) }

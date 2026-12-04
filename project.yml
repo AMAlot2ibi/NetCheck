@@ -31,6 +31,8 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIUserInterfaceStyle: Dark
         CADisableMinimumFrameDurationOnPhone: true
+        UIAppFonts:
+          - Alexandria.ttf
         NSLocationWhenInUseUsageDescription: "يحتاج التطبيق موقعك والبوصلة عشان يعرض الأبراج حولك ويوجّه الأنتينا"
         NSLocalNetworkUsageDescription: "يحتاج التطبيق يفحص الراوتر والبلايستيشن على شبكتك"
         NSAppTransportSecurity:
@@ -70,6 +72,8 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIUserInterfaceStyle: Dark
         CADisableMinimumFrameDurationOnPhone: true
+        UIAppFonts:
+          - Alexandria.ttf
         ITSAppUsesNonExemptEncryption: false
         NSLocationWhenInUseUsageDescription: "يحتاج التطبيق موقعك والبوصلة عشان يعرض الأبراج حولك ويوجّه الأنتينا"
         NSLocalNetworkUsageDescription: "يحتاج التطبيق يفحص الراوتر والبلايستيشن على شبكتك"

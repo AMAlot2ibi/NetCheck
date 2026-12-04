@@ -39,7 +39,6 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         cfg.userContentController.addUserScript(WKUserScript(source: Self.fitPageJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         let proxy = WeakScriptHandler()
         cfg.userContentController.add(proxy, name: "netlog")
-        cfg.userContentController.add(proxy, name: "r1ping")
         webView = WKWebView(frame: .zero, configuration: cfg)
         webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
         super.init()
@@ -49,7 +48,7 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         proxy.target = self
     }
 
-    /// صفحات مثل الـ R1 أعرض من الشاشة وتنقص من اليمين: نخلي الصفحة كاملة تبان وتقدر تكبّر
+    /// صفحات بعض الراوترات أعرض من الشاشة وتنقص من اليمين: نخلي الصفحة كاملة تبان وتقدر تكبّر
     static let fitPageJS = """
     (function () {
       function fit() {
@@ -63,25 +62,13 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
     })();
     """
 
-    // MARK: سجل الأوامر (عشان نعرف أوامر صفحة الراوتر، مثل Geo-Filter في NetDuma)
+    // MARK: سجل الأوامر (عشان نعرف أوامر صفحة الراوتر، )
 
     @Published var recording = false
     @Published var netLog: [String] = []
 
-    /// رسائل البنق المباشر من الـ R1 (منفذ 8082) تجي هنا
-    var onR1Ping: ((String) -> Void)?
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        if message.name == "r1ping" {
-            if let s = message.body as? String { onR1Ping?(s) }
-            return
-        }
-        // نحفظ "كلمة التعريف" اللي تستخدمها صفحة الـ R1 لاتصال البنق (8082)
-        if let text = message.body as? String, text.contains("\"ws-open\""), text.contains(":8082"),
-           let data = text.data(using: .utf8),
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            UserDefaults.standard.set(obj["proto"] as? String ?? "", forKey: "r1WSProto")
-        }
         guard recording, let text = message.body as? String else { return }
         let time = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
         netLog.append("[\(time)] \(text)")
@@ -186,29 +173,23 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
     @Published var hasSavedPassword = Keychain.get("routerPassword") != nil
 
     enum RouterProfile: String, CaseIterable, Identifiable {
-        case huawei, netdumaR1, netdumaR23, fiber
+        case huawei, fiber
         var id: String { rawValue }
         var title: String {
             switch self {
             case .huawei: return "هواوي 5G"
-            case .netdumaR1: return "NetDuma R1"
-            case .netdumaR23: return "R2/R3"
             case .fiber: return "ألياف/أخرى"
             }
         }
         var defaultIP: String {
             switch self {
             case .huawei: return "192.168.8.1"
-            case .netdumaR1: return "192.168.88.1"
-            case .netdumaR23: return "192.168.77.1"
             case .fiber: return "192.168.100.1"
             }
         }
         var defaultUser: String {
             switch self {
             case .huawei: return "admin"
-            case .netdumaR1: return "Netduma R1"
-            case .netdumaR23: return "admin"
             case .fiber: return ""
             }
         }
@@ -241,13 +222,13 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         connectStep = "أفتح الراوتر..."
         defer { connectStep = nil }
         if !pageIsRouter() { open(ip: routerIP) }
-        // راوتر بدون باسورد (مثل NetDuma R1): نفتح الصفحة ونعتبره متصل
+        // راوتر بدون باسورد: نفتح الصفحة ونعتبره متصل
         if Keychain.get("routerPassword")?.isEmpty ?? true {
             await ensurePageLoaded()
             connected = pageIsRouter()
             return connected
         }
-        if profile == .fiber || profile == .netdumaR23 {
+        if profile == .fiber {
             await ensurePageLoaded()
             if let pw = Keychain.get("routerPassword"), !pw.isEmpty {
                 connectStep = "أعبّي الباسورد..."
@@ -264,7 +245,7 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
 
     // MARK: التعرف التلقائي على الراوتر
 
-    enum RouterKind: String { case cpe, hilink, netduma, fiber, unknown }
+    enum RouterKind: String { case cpe, hilink, fiber, unknown }
 
     struct DetectedRouter: Equatable {
         var ip: String
@@ -274,7 +255,6 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
             switch kind {
             case .cpe: return "راوتر 5G/4G"
             case .hilink: return "راوتر هواوي"
-            case .netduma: return "NetDuma"
             case .fiber: return "مودم ألياف"
             case .unknown: return "راوتر"
             }
@@ -286,7 +266,6 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         if let d = detected, d.ip == routerIP { return d.kind }
         switch profile {
         case .huawei: return .cpe
-        case .netdumaR1, .netdumaR23: return .netduma
         case .fiber: return .fiber
         }
     }
@@ -640,9 +619,9 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         let lan: String
         let ip: String
         let enabled: Bool
-        var kind = "vs"        // vs = تحويل المنافذ، sa = تطبيقات خاصة، r1
+        var kind = "vs"        // vs = تحويل المنافذ، sa = تطبيقات خاصة
         var index = 0          // ترتيبه في قائمة الراوتر
-        var kindTitle: String { kind == "sa" ? "تطبيق خاص" : (kind == "r1" ? "R1" : "تحويل منافذ") }
+        var kindTitle: String { kind == "sa" ? "تطبيق خاص" : "تحويل منافذ" }
     }
 
     @Published var forwards: [Forward] = []
@@ -714,88 +693,6 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         await loadPorts()
     }
 
-    // MARK: بورتات NetDuma R1 (صفحة Port Forwarding)
-
-    var isR1: Bool { profile == .netdumaR1 }
-
-    func loadR1Forwards() async {
-        await ensurePageLoaded()
-        let json = await runJS(Self.r1ListForwardsJS, args: [:])
-        guard let data = json.data(using: .utf8),
-              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-            portsStatus = "⚠️ ما قدرت أقرأ بورتات الـ R1 (\(json.prefix(60)))."
-            return
-        }
-        forwards = arr.map { d in
-            let c = d["cells"] as? [String] ?? []
-            return Forward(name: c.first ?? "", proto: c.count > 2 ? c[2] : "",
-                           wan: c.count > 1 ? c[1] : "", lan: c.count > 1 ? c[1] : "",
-                           ip: c.count > 3 ? c[3] : "", enabled: true, kind: "r1")
-        }
-    }
-
-    /// يحذف قواعد التطبيق القديمة (NC...) ويضيف بورتات الألعاب المختارة ويضغط Apply
-    func applyR1GamePorts(_ games: [GamePreset], ip: String) async {
-        guard let last = ip.split(separator: ".").last, Int(last) != nil else {
-            portsStatus = "⚠️ اكتب IP البلايستيشن في شبكة الـ R1 (مثل 192.168.88.176)."
-            return
-        }
-        portsStatus = games.isEmpty ? "جاري حذف بورتات التطبيق من الـ R1..." : "جاري إضافة البورتات في الـ R1..."
-        var rules: [[String: String]] = []
-        for proto in ["tcp", "udp"] {
-            let ranges = GamePreset.merged(games.flatMap { proto == "tcp" ? $0.tcp : $0.udp })
-            for (n, r) in ranges.enumerated() {
-                rules.append(["rule": "NC\(proto)\(n + 1)", "start": String(r.lowerBound),
-                              "end": String(r.upperBound), "proto": proto])
-            }
-        }
-        await ensurePageLoaded()
-        let r = await runJS(Self.r1SetForwardsJS, args: ["RULES": rules, "IPLAST": String(last), "PREFIX": "NC"])
-        if r == "OK" {
-            let names = games.map(\.title).joined(separator: "، ")
-            portsStatus = games.isEmpty ? "✅ حذفت بورتات التطبيق من الـ R1." : "✅ أضفت بورتات \(names) في الـ R1 وطبّقتها."
-        } else {
-            portsStatus = "⚠️ الـ R1 ما نفّذ (\(r.prefix(60)))."
-        }
-        await loadR1Forwards()
-    }
-
-    static let r1FormHelpersJS = """
-    const PF = '/cgi-bin/portforward.sh';
-    const post = async (body) => {
-      const r = await fetch(PF, { method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
-      return r.status;
-    };
-    const list = async () => {
-      const t = await (await fetch(PF, { credentials: 'include', cache: 'no-store' })).text();
-      const doc = new DOMParser().parseFromString(t, 'text/html');
-      return Array.from(doc.querySelectorAll('input[name="section"]')).map(inp => {
-        const row = inp.closest('tr') || inp.closest('form');
-        const cells = row ? Array.from(row.querySelectorAll('td')).map(td => (td.textContent || '').trim()).filter(x => x && x !== 'Delete') : [];
-        return { section: inp.value, cells };
-      });
-    };
-
-    """
-
-    static let r1ListForwardsJS = r1FormHelpersJS + """
-    try { return JSON.stringify(await list()); } catch (e) { return 'ERR ' + e; }
-    """
-
-    static let r1SetForwardsJS = r1FormHelpersJS + """
-    try {
-      const rules = await list();
-      for (const r of rules) {
-        if (r.cells.some(c => c.startsWith(PREFIX))) await post('section=' + encodeURIComponent(r.section) + '&delete=Delete');
-      }
-      for (const x of RULES) {
-        await post(new URLSearchParams({ rule: x.rule, start: x.start, end: x.end, proto: x.proto, ip: IPLAST, add: 'Add Rule' }).toString());
-      }
-      await post('apply=Apply');
-      return 'OK';
-    } catch (e) { return 'ERR ' + e; }
-    """
 
     func removeNetCheckPorts() async {
         portsStatus = "جاري الحذف..."
@@ -1348,7 +1245,6 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
       if (OWS) {
         const W = function (u, p) {
           const ws = p ? new OWS(u, p) : new OWS(u);
-          if (String(u).indexOf(':8082') >= 0) window.__nc8082 = ws;
           send({ t: 'ws-open', url: String(u), proto: p ? String(p) : '' });
           const s = ws.send;
           ws.send = function (d) { send({ t: 'ws-send', url: String(u), body: cut(mask(typeof d === 'string' ? d : '[binary]')) }); return s.apply(ws, arguments); };

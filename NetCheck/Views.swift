@@ -58,11 +58,11 @@ struct RootView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !(tab == .router && router.fullScreen) {
                 GlassTabBar(selection: $router.selectedTab)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 6)
             }
         }
         .preferredColorScheme(.dark)
+        .tint(Theme.accent)
+        .font(.pulse(size: 16))
         .environment(\.layoutDirection, .rightToLeft)
     }
 }
@@ -71,30 +71,39 @@ struct GlassTabBar: View {
     @Binding var selection: Int
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             ForEach(AppTab.allCases, id: \.rawValue) { t in
                 let selected = selection == t.rawValue
                 Button {
                     hideKeyboard()
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { selection = t.rawValue }
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { selection = t.rawValue }
                 } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: t.icon).font(.system(size: 19, weight: .semibold))
-                        Text(t.title).font(.system(size: 11, weight: .medium))
+                    VStack(spacing: 6) {
+                        Text(t.title)
+                            .font(.pulse(size: 13, weight: selected ? .medium : .regular))
+                            .foregroundColor(selected ? .white : Theme.secondaryText)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Circle()
+                            .fill(Theme.accent)
+                            .frame(width: 5, height: 5)
+                            .opacity(selected ? 1 : 0)
+                            .scaleEffect(selected ? 1 : 0.2)
                     }
-                    .foregroundColor(selected ? .white : Color.white.opacity(0.65))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background(Capsule().fill(Color.white.opacity(selected ? 0.2 : 0)))
-                    .contentShape(Capsule())
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(t.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(6)
-        .frame(maxWidth: 520)
-        .glassCapsule()
+        .padding(.top, 8)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity)
+        .background(Color.black.opacity(0.92).ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 0.5) }
     }
 }
 
@@ -105,7 +114,7 @@ struct ConnectionPill: View {
         HStack(spacing: 6) {
             Circle().fill(net.isConnected ? Theme.green : Color.red).frame(width: 8, height: 8)
             Text(net.isWiFi ? "واي فاي" : (net.isConnected ? "بيانات" : "غير متصل"))
-                .font(.system(size: 12, weight: .medium))
+                .font(.pulse(size: 12, weight: .medium))
         }
         .foregroundColor(.white)
         .padding(.horizontal, 12)
@@ -169,7 +178,7 @@ struct GaugeView: View {
             ZStack {
                 ForEach(Array(marks.enumerated()), id: \.offset) { i, m in
                     Text("\(Int(m))")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .font(.pulse(size: 11, weight: .semibold, design: .rounded))
                         .foregroundColor(fraction * Double(marks.count - 1) >= Double(i) - 0.01 ? .white : Theme.secondaryText)
                         .position(point(Double(i) / Double(marks.count - 1), 84))
                 }
@@ -192,10 +201,10 @@ struct GaugeView: View {
             .frame(width: 240, height: 240)
             VStack(spacing: 2) {
                 Text(String(format: value >= 100 ? "%.1f" : "%.2f", value))
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .font(.pulse(size: 34, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundColor(.white)
-                Text(caption).font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                Text(caption).font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
             }
             .offset(y: 92)
         }
@@ -214,7 +223,7 @@ struct RegionPicker: View {
                     withAnimation(.easeOut(duration: 0.2)) { selection = r }
                 } label: {
                     Text(r.title)
-                        .font(.system(size: 14, weight: selection == r ? .semibold : .regular))
+                        .font(.pulse(size: 14, weight: selection == r ? .semibold : .regular))
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .glass(cornerRadius: 14, highlighted: selection == r)
@@ -243,18 +252,21 @@ struct SpeedView: View {
                     ConnectionPill()
                     Button { showResults = true } label: {
                         Label("النتائج", systemImage: "clock.arrow.circlepath")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.pulse(size: 13, weight: .semibold))
                             .lineLimit(1)
                             .fixedSize()
                     }
                     .buttonStyle(SecondaryGlassButtonStyle())
                 }
             }
+            gaugeCard
+            startButton
+
             #if STORE
             HStack(spacing: 8) {
                 Image(systemName: "server.rack").foregroundColor(Theme.cyan)
                 Text(store.premium && !PremiumServers.servers.isEmpty ? "سيرفرات NetCheck (الأفضل)" : "سيرفر Cloudflare (الأقرب)")
-                    .font(.system(size: 14, weight: .semibold)).foregroundColor(.white)
+                    .font(.pulse(size: 14, weight: .semibold)).foregroundColor(.white)
                 Spacer()
             }
             .padding(12)
@@ -267,26 +279,14 @@ struct SpeedView: View {
             serverRow
             #endif
 
-            if hSize == .regular {
-                HStack(alignment: .top, spacing: 16) {
-                    gaugeCard
-                    VStack(spacing: 16) {
-                        startButton
-                    }
-                }
-            } else {
-                gaugeCard
-                startButton
-            }
-
             if let n = tester.notice {
-                Text(n).font(.footnote).foregroundColor(Theme.orange)
+                Text(n).font(.pulse(size: 13)).foregroundColor(Theme.orange)
             }
             if case .failed(let msg) = tester.phase {
-                Text(msg).font(.footnote).foregroundColor(.red)
+                Text(msg).font(.pulse(size: 13)).foregroundColor(.red)
             }
             Text("للألعاب: بنق أقل من 40ms وتذبذب أقل من 10ms ممتاز.")
-                .font(.footnote)
+                .font(.pulse(size: 13))
                 .foregroundColor(Theme.secondaryText)
 
             LockedGate {
@@ -315,9 +315,9 @@ struct SpeedView: View {
                     withAnimation(.easeOut(duration: 0.2)) { tester.operatorChoice = op }
                 } label: {
                     VStack(spacing: 1) {
-                        Text(op.title).font(.system(size: 14, weight: on ? .semibold : .regular))
+                        Text(op.title).font(.pulse(size: 14, weight: on ? .semibold : .regular))
                         if op == .auto, let d = tester.detectedOperator {
-                            Text(d.title).font(.system(size: 10)).foregroundColor(Theme.mint)
+                            Text(d.title).font(.pulse(size: 10)).foregroundColor(Theme.mint)
                         }
                     }
                     .foregroundColor(.white)
@@ -334,10 +334,10 @@ struct SpeedView: View {
             HStack(spacing: 10) {
                 Image(systemName: "server.rack").foregroundColor(Theme.cyan)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("السيرفر").font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                    Text("السيرفر").font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
                     Text(tester.selectedServer.map { $0.label + ($0.distance.map { String(format: " · %.0f كم", $0) } ?? "") }
                          ?? (tester.effectiveOperator == .any ? "الأقرب تلقائي" : "أقرب سيرفر \(tester.effectiveOperator.title) تلقائي"))
-                        .font(.system(size: 15, weight: .semibold)).foregroundColor(.white).lineLimit(1)
+                        .font(.pulse(size: 15, weight: .semibold)).foregroundColor(.white).lineLimit(1)
                 }
                 Spacer()
                 Image(systemName: "chevron.left").foregroundColor(Theme.secondaryText)
@@ -354,26 +354,56 @@ struct SpeedView: View {
     }
 
     private var gaugeCard: some View {
-        VStack(spacing: 10) {
-            // 120Hz: الأرقام تنزلق بين القراءات بدل ما تقفز
-            TimelineView(.animation) { ctx in
-                DualSpeedPanel(down: tester.phase == .download ? smoother.next(target: tester.liveMbps, at: ctx.date) : tester.downloadMbps,
-                               up: tester.phase == .upload ? upSmoother.next(target: tester.liveMbps, at: ctx.date) : tester.uploadMbps,
-                               ping: tester.pingMs, jitter: tester.jitterMs,
-                               active: tester.phase, maxValue: 0)
+        // 120Hz: الأرقام تنزلق بين القراءات، والحلقات تتنفس وقت الفحص
+        TimelineView(.animation(paused: !tester.isRunning)) { ctx in
+            let live: Double? = {
+                switch tester.phase {
+                case .download: return smoother.next(target: tester.liveMbps, at: ctx.date)
+                case .upload: return upSmoother.next(target: tester.liveMbps, at: ctx.date)
+                default: return tester.downloadMbps
+                }
+            }()
+            VStack(spacing: 22) {
+                PulseHero(value: live,
+                          label: tester.phase == .upload ? "ميقابت/ث رفع" : (tester.isRunning && tester.phase != .download ? tester.phaseTitle : "ميقابت/ث تنزيل"),
+                          running: tester.isRunning, date: ctx.date)
+                HStack(spacing: 0) {
+                    pulseStat(tester.phase == .upload ? fmtSpeed(live) : fmtSpeed(tester.uploadMbps), "رفع", accent: tester.phase == .upload)
+                    Rectangle().fill(Theme.line).frame(width: 1, height: 36)
+                    pulseStat(tester.pingMs.map { String(format: "%.0f", $0) } ?? "—", "بنق ms", accent: true)
+                    Rectangle().fill(Theme.line).frame(width: 1, height: 36)
+                    pulseStat(tester.jitterMs.map { String(format: "%.0f", $0) } ?? "—", "تذبذب ms", accent: false)
+                }
+                PingPulseBars(samples: tester.pingSamples)
+                Text(tester.serverLabel ?? (tester.region == .auto ? "Cloudflare (الأقرب)" : "سيرفر \(tester.region.title)"))
+                    .font(.pulse(size: 12))
+                    .foregroundColor(Theme.secondaryText)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack(spacing: 8) {
-                Text(tester.phaseTitle).font(.system(size: 12, weight: .semibold)).foregroundColor(.white)
-                Spacer()
-            }
-            Text(tester.serverLabel ?? (tester.region == .auto ? "Cloudflare (الأقرب)" : "سيرفر \(tester.region.title)"))
-                .font(.system(size: 12))
-                .foregroundColor(Theme.secondaryText)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(14)
-        .glass(cornerRadius: 28)
+        .frame(maxWidth: 520)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func fmtSpeed(_ v: Double?) -> String {
+        guard let v else { return "—" }
+        return String(format: v >= 100 ? "%.0f" : (v >= 10 ? "%.1f" : "%.2f"), v)
+    }
+
+    private func pulseStat(_ value: String, _ label: String, accent: Bool) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.pulse(size: 30, weight: .light))
+                .foregroundColor(accent && value != "—" ? Theme.accent : .white)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .environment(\.layoutDirection, .leftToRight)
+            Text(label).font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 
     private var metrics: some View {
@@ -386,20 +416,20 @@ struct SpeedView: View {
     }
 
     private var startButton: some View {
-        Button {
+        let fresh = tester.downloadMbps == nil && tester.pingMs == nil
+        return Button {
             if tester.isRunning { tester.stop() } else { tester.start() }
         } label: {
-            HStack(spacing: 8) {
-                if tester.isRunning {
-                    Image(systemName: "stop.fill")
-                    Text("إيقاف الاختبار")
-                } else {
-                    Image(systemName: tester.downloadMbps == nil && tester.pingMs == nil ? "play.fill" : "arrow.clockwise")
-                    Text(tester.downloadMbps == nil && tester.pingMs == nil ? "ابدأ الاختبار" : "ابدأ من جديد")
-                }
-            }
+            Image(systemName: tester.isRunning ? "stop.fill" : (fresh ? "play.fill" : "arrow.clockwise"))
+                .font(.system(size: 26, weight: .medium))
+                .foregroundColor(Theme.accent)
+                .frame(width: 76, height: 76)
+                .background(Circle().fill(Theme.accent.opacity(0.08)))
+                .overlay(Circle().stroke(Theme.accent, lineWidth: 1.5))
         }
-        .buttonStyle(PrimaryGlassButtonStyle())
+        .buttonStyle(PressScaleStyle())
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel(tester.isRunning ? "إيقاف الاختبار" : (fresh ? "ابدأ الاختبار" : "ابدأ من جديد"))
     }
 }
 
@@ -440,18 +470,18 @@ struct PlayStationView: View {
     private var devicesCard: some View {
         GlassCard(title: "الأجهزة", icon: "gamecontroller.fill") {
             VStack(alignment: .leading, spacing: 8) {
-                Text("IP البلايستيشن").font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+                Text("IP البلايستيشن").font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                 GlassField(placeholder: "مثال 192.168.8.20", text: $psIP)
-                Text("IP الراوتر").font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+                Text("IP الراوتر").font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                 GlassField(placeholder: net.gatewayGuess, text: $routerIP)
                 Text("IP البلايستيشن تلقاه في: الإعدادات ← الشبكة ← حالة الاتصال.")
-                    .font(.footnote).foregroundColor(Theme.secondaryText)
+                    .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                 Button {
                     hideKeyboard()
                     Task { await model.run(psIP: psIP, gateway: gateway) }
                 } label: {
                     HStack(spacing: 8) {
-                        if model.isRunning { ProgressView().tint(Theme.base) }
+                        if model.isRunning { ProgressView().tint(Theme.accent) }
                         Text(model.isRunning ? "جاري الفحص..." : "افحص البورتات و NAT")
                     }
                 }
@@ -460,7 +490,7 @@ struct PlayStationView: View {
                 .padding(.top, 4)
                 if !net.isWiFi {
                     Text("لازم تكون على نفس الواي فاي حق البلايستيشن.")
-                        .font(.footnote).foregroundColor(Theme.orange)
+                        .font(.pulse(size: 13)).foregroundColor(Theme.orange)
                 }
             }
         }
@@ -470,7 +500,7 @@ struct PlayStationView: View {
         GlassCard(title: "النتيجة", icon: "checkmark.seal.fill", highlighted: true) {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(model.verdict, id: \.self) { line in
-                    Text(line).font(.system(size: 15)).foregroundColor(.white)
+                    Text(line).font(.pulse(size: 15)).foregroundColor(.white)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -492,7 +522,7 @@ struct PlayStationView: View {
             if model.mappings.isEmpty {
                 if router.forwards.isEmpty {
                     Text("اتصل بالراوتر من تبويب الراوتر، واضغط ↻ في \"بورتات الألعاب\" عشان أقرأ البورتات من الراوتر مباشرة.")
-                        .font(.system(size: 14)).foregroundColor(Theme.secondaryText)
+                        .font(.pulse(size: 14)).foregroundColor(Theme.secondaryText)
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(router.forwards) { f in
@@ -500,17 +530,17 @@ struct PlayStationView: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(f.kind == "sa" ? "\(f.proto) \(f.lan)" : "\(f.proto) \(f.wan) → \(f.ip):\(f.lan)")
-                                        .font(.system(size: 14, weight: .semibold, design: .monospaced)).foregroundColor(.white)
+                                        .font(.pulse(size: 14, weight: .semibold, design: .monospaced)).foregroundColor(.white)
                                         .environment(\.layoutDirection, .leftToRight)
                                     Text([f.name, f.kindTitle].filter { !$0.isEmpty }.joined(separator: " • "))
-                                        .font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                                        .font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
                                 }
                                 Spacer()
                                 if isPS { Image(systemName: "gamecontroller.fill").foregroundColor(Theme.cyan) }
                             }
                         }
                         Text("من الراوتر مباشرة • UPnP: \(router.upnp["UpnpStatus"] == "1" ? "مفعّل" : (router.upnp.isEmpty ? "—" : "مقفل"))")
-                            .font(.footnote).foregroundColor(Theme.secondaryText)
+                            .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                     }
                 }
             } else {
@@ -520,11 +550,11 @@ struct PlayStationView: View {
                         HStack(alignment: .top) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("\(m.proto) \(m.externalPort) → \(m.internalClient):\(m.internalPort)")
-                                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                                    .font(.pulse(size: 14, weight: .semibold, design: .monospaced))
                                     .foregroundColor(.white)
                                     .environment(\.layoutDirection, .leftToRight)
                                 if !m.description.isEmpty {
-                                    Text(m.description).font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                                    Text(m.description).font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
                                 }
                             }
                             Spacer()
@@ -541,15 +571,15 @@ struct PlayStationView: View {
             VStack(spacing: 10) {
                 ForEach(model.portResults) { r in
                     HStack {
-                        Text("TCP \(r.port.port)").font(.system(size: 14, design: .monospaced)).foregroundColor(.white)
-                        Text(r.port.label).font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+                        Text("TCP \(r.port.port)").font(.pulse(size: 14, design: .monospaced)).foregroundColor(.white)
+                        Text(r.port.label).font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                         Spacer()
                         Image(systemName: r.open ? "checkmark.circle.fill" : "xmark.circle")
                             .foregroundColor(r.open ? Theme.green : Theme.secondaryText)
                     }
                 }
                 Text("طبيعي تطلع أغلبها مغلقة على الجهاز نفسه؛ المهم بورتات الراوتر. 9295 يفتح إذا Remote Play مفعّل.")
-                    .font(.footnote).foregroundColor(Theme.secondaryText)
+                    .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
             }
         }
     }
@@ -560,7 +590,7 @@ struct PlayStationView: View {
                 if let best = mtu.bestMTU {
                     HStack(alignment: .firstTextBaseline) {
                         Text("\(best)")
-                            .font(.system(size: 44, weight: .bold, design: .rounded))
+                            .font(.pulse(size: 44, weight: .bold, design: .rounded))
                             .monospacedDigit()
                             .foregroundColor(Theme.green)
                         Spacer()
@@ -568,7 +598,7 @@ struct PlayStationView: View {
                     Text(best >= 1500
                          ? "شبكتك تتحمل 1500، خل MTU في البلايستيشن تلقائي."
                          : "حط MTU يدوي = \(best) في البلايستيشن.")
-                        .font(.system(size: 15)).foregroundColor(.white)
+                        .font(.pulse(size: 15)).foregroundColor(.white)
                     Button {
                         Task { await router.setMTU(best) }
                     } label: {
@@ -576,13 +606,13 @@ struct PlayStationView: View {
                     }
                     .buttonStyle(PrimaryGlassButtonStyle())
                     if let st = router.mtuStatus {
-                        Text(st).font(.footnote).foregroundColor(.white)
+                        Text(st).font(.pulse(size: 13)).foregroundColor(.white)
                     }
                 }
-                if let e = mtu.error { Text(e).font(.footnote).foregroundColor(Theme.orange) }
+                if let e = mtu.error { Text(e).font(.pulse(size: 13)).foregroundColor(Theme.orange) }
                 if !mtu.log.isEmpty {
                     Text(mtu.log.joined(separator: "  "))
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.pulse(size: 11, design: .monospaced))
                         .foregroundColor(Theme.secondaryText)
                 }
                 Button {
@@ -597,7 +627,7 @@ struct PlayStationView: View {
                 .buttonStyle(SecondaryGlassButtonStyle())
                 .disabled(mtu.isRunning)
                 Text("البلايستيشن 5: الإعدادات ← الشبكة ← الإعدادات ← إعداد اتصال الإنترنت ← شبكتك ← الإعدادات المتقدمة ← MTU ← يدوي.")
-                    .font(.footnote).foregroundColor(Theme.secondaryText)
+                    .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
             }
         }
     }
@@ -606,7 +636,7 @@ struct PlayStationView: View {
         GlassCard(title: "بورتات PSN الرسمية", icon: "list.bullet.rectangle") {
             VStack(alignment: .leading, spacing: 10) {
                 Text(PSCatalog.officialText)
-                    .font(.system(size: 14, design: .monospaced))
+                    .font(.pulse(size: 14, design: .monospaced))
                     .foregroundColor(.white)
                     .environment(\.layoutDirection, .leftToRight)
                 Button("انسخ البورتات") { UIPasteboard.general.string = PSCatalog.officialText }
@@ -661,7 +691,7 @@ struct DNSView: View {
                 }
             } label: {
                 HStack(spacing: 8) {
-                    if bench.isRunning { ProgressView().tint(Theme.base) }
+                    if bench.isRunning { ProgressView().tint(Theme.accent) }
                     Text(bench.isRunning ? "جاري اختبار السيرفرات..." : "اختبر كل سيرفرات DNS")
                 }
             }
@@ -672,7 +702,7 @@ struct DNSView: View {
 
             Toggle(isOn: $autoApply) {
                 Text("ثبّت الأفضل في الراوتر تلقائي بعد الفحص")
-                    .font(.system(size: 15)).foregroundColor(.white)
+                    .font(.pulse(size: 15)).foregroundColor(.white)
             }
             .tint(Theme.cyan)
             .padding(.horizontal, 16)
@@ -682,7 +712,7 @@ struct DNSView: View {
             if router.isBusy || router.status != nil {
                 HStack(alignment: .top, spacing: 8) {
                     if router.isBusy { ProgressView().tint(.white) }
-                    Text(router.status ?? "").font(.system(size: 14)).foregroundColor(.white)
+                    Text(router.status ?? "").font(.pulse(size: 14)).foregroundColor(.white)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -693,12 +723,12 @@ struct DNSView: View {
             if let best, !bench.isRunning {
                 GlassCard(title: "الأفضل لك", icon: "rosette", highlighted: true) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(best.resolver.name).font(.system(size: 26, weight: .bold)).foregroundColor(.white)
+                        Text(best.resolver.name).font(.pulse(size: 26, weight: .bold)).foregroundColor(.white)
                         Text(best.resolver.isRouter ? "\(best.resolver.primary) (تلقائي من مزود الخدمة)" : "\(best.resolver.primary)   \(best.resolver.secondary)")
-                            .font(.system(size: 15, design: .monospaced)).foregroundColor(.white)
+                            .font(.pulse(size: 15, design: .monospaced)).foregroundColor(.white)
                             .environment(\.layoutDirection, .leftToRight)
                         Text(String(format: "%.0f ms • نجاح %.0f%%", best.medianMs ?? 0, best.successRate * 100))
-                            .font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+                            .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                         HStack(spacing: 8) {
                             Button("ثبّته في الراوتر") { sendToRouter(best.resolver) }
                                 .buttonStyle(SecondaryGlassButtonStyle())
@@ -748,7 +778,7 @@ struct DNSView: View {
                     Text("الآيفون: الإعدادات ← Wi-Fi ← زر (i) ← إعداد DNS ← يدوي.")
                     Text("أو ثبّته في الراوتر من تبويب الراوتر عشان يطبق على كل الأجهزة.")
                 }
-                .font(.system(size: 14))
+                .font(.pulse(size: 14))
                 .foregroundColor(Theme.secondaryText)
             }
         }
@@ -766,32 +796,32 @@ struct DNSRow: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Text("\(rank)")
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .font(.pulse(size: 15, weight: .bold, design: .rounded))
                     .foregroundColor(.white)
                     .frame(width: 30, height: 30)
                     .background(Circle().fill(Color.white.opacity(rank <= 3 ? 0.25 : 0.1)))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(result.resolver.name).font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
-                    Text(result.resolver.primary).font(.system(size: 12, design: .monospaced)).foregroundColor(Theme.secondaryText)
+                    Text(result.resolver.name).font(.pulse(size: 15, weight: .semibold)).foregroundColor(.white)
+                    Text(result.resolver.primary).font(.pulse(size: 12, design: .monospaced)).foregroundColor(Theme.secondaryText)
                 }
                 Spacer()
                 if let ms = result.medianMs {
                     VStack(alignment: .trailing, spacing: 1) {
                         Text(String(format: "%.0f ms", ms))
-                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .font(.pulse(size: 16, weight: .bold, design: .rounded))
                             .monospacedDigit()
                             .foregroundColor(.white)
                         Text(String(format: "%.0f%%", result.successRate * 100))
-                            .font(.system(size: 11))
+                            .font(.pulse(size: 11))
                             .foregroundColor(result.successRate < 0.9 ? Theme.orange : Theme.secondaryText)
                     }
                 } else {
-                    Text("ما رد").font(.system(size: 14)).foregroundColor(.red)
+                    Text("ما رد").font(.pulse(size: 14)).foregroundColor(.red)
                 }
                 if let onManual {
                     Button(action: onManual) {
                         Label("يدوي", systemImage: "arrow.down.circle.fill")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.pulse(size: 12, weight: .semibold))
                             .foregroundColor(Theme.cyan)
                             .padding(.horizontal, 8).padding(.vertical, 5)
                             .background(Capsule().fill(Theme.cyan.opacity(0.15)))
@@ -844,10 +874,10 @@ struct RouterView: View {
                 WebViewContainer(webView: router.webView)
                 if !router.pageOpened {
                     VStack(spacing: 10) {
-                        Image(systemName: "network").font(.system(size: 34)).foregroundColor(Theme.cyan)
-                        Text("صفحة الراوتر مقفلة").font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
+                        Image(systemName: "network").font(.pulse(size: 34)).foregroundColor(Theme.cyan)
+                        Text("صفحة الراوتر مقفلة").font(.pulse(size: 16, weight: .semibold)).foregroundColor(.white)
                         Text("اضغط \"اتصال\" في بيانات الراوتر عشان تفتحها.")
-                            .font(.footnote).foregroundColor(Theme.secondaryText)
+                            .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Theme.base.opacity(0.92))
@@ -858,7 +888,7 @@ struct RouterView: View {
                         withAnimation(.easeInOut(duration: 0.25)) { router.fullScreen.toggle() }
                     } label: {
                         Image(systemName: router.fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.pulse(size: 15, weight: .bold))
                             .foregroundColor(.white)
                             .frame(width: 40, height: 40)
                             .background(Circle().fill(Color.black.opacity(0.55)))
@@ -867,7 +897,7 @@ struct RouterView: View {
                     if router.fullScreen {
                         Button { router.webView.goBack() } label: {
                             Image(systemName: "chevron.forward")
-                                .font(.system(size: 15, weight: .bold))
+                                .font(.pulse(size: 15, weight: .bold))
                                 .foregroundColor(.white)
                                 .frame(width: 40, height: 40)
                                 .background(Circle().fill(Color.black.opacity(0.55)))
@@ -875,7 +905,7 @@ struct RouterView: View {
                         .accessibilityLabel("رجوع")
                         Button { router.webView.reload() } label: {
                             Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 15, weight: .bold))
+                                .font(.pulse(size: 15, weight: .bold))
                                 .foregroundColor(.white)
                                 .frame(width: 40, height: 40)
                                 .background(Circle().fill(Color.black.opacity(0.55)))
@@ -925,10 +955,10 @@ struct RouterView: View {
 
             RouterCredentialsCard()
 
-            if !router.supportsHiLink && router.kind != .netduma {
+            if !router.supportsHiLink {
                 GlassCard(title: "التحكم في \(router.detected?.name ?? "الراوتر")", icon: "info.circle") {
-                    Text("التحكم المباشر (DNS والبورتات والإشارة) متاح الحين لراوترات هواوي و ZOWEE و NetDuma. مع هالجهاز تقدر تفتح صفحته من تحت والتطبيق يعبّي الباسورد المحفوظ، وكل أدوات الفحص والسرعة والـ DNS تشتغل عادي. دعم مودمات الألياف بالتفصيل يجي بالتحديثات.")
-                        .font(.footnote).foregroundColor(Theme.secondaryText)
+                    Text("التحكم المباشر (DNS والبورتات والإشارة) متاح الحين لراوترات هواوي و ZOWEE. مع هالجهاز تقدر تفتح صفحته من تحت والتطبيق يعبّي الباسورد المحفوظ، وكل أدوات الفحص والسرعة والـ DNS تشتغل عادي. دعم مودمات الألياف بالتفصيل يجي بالتحديثات.")
+                        .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                 }
             }
 
@@ -939,7 +969,7 @@ struct RouterView: View {
                 } label: {
                     HStack {
                         Image(systemName: "globe").foregroundColor(Theme.cyan)
-                        Text("تثبيت DNS في الراوتر").font(.system(size: 16, weight: .semibold))
+                        Text("تثبيت DNS في الراوتر").font(.pulse(size: 16, weight: .semibold))
                         Spacer()
                         Image(systemName: "chevron.down").rotationEffect(.degrees(showDNS ? 180 : 0))
                     }
@@ -963,7 +993,7 @@ struct RouterView: View {
                             }
                         } label: {
                             Text("اختر شركة")
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.pulse(size: 15, weight: .semibold))
                                 .foregroundColor(.white)
                                 .frame(maxWidth: .infinity, minHeight: 44)
                                 .glassCapsule()
@@ -973,7 +1003,7 @@ struct RouterView: View {
                             Task { await router.applyDNS(primary: dns1, secondary: dns2) }
                         } label: {
                             HStack(spacing: 6) {
-                                if router.isBusy { ProgressView().tint(Theme.base) }
+                                if router.isBusy { ProgressView().tint(Theme.accent) }
                                 Text("ثبّت")
                             }
                         }
@@ -981,7 +1011,7 @@ struct RouterView: View {
                         .disabled(router.isBusy || dns1.isEmpty)
                     }
                     Text("إذا حفظت الباسورد فوق، التطبيق يسجل دخول ويثبّت تلقائي.")
-                        .font(.footnote).foregroundColor(Theme.secondaryText)
+                        .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                 }
             }
 
@@ -992,12 +1022,12 @@ struct RouterView: View {
                 HStack {
                     Image(systemName: "antenna.radiowaves.left.and.right").foregroundColor(Theme.cyan)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("إشارة الراوتر").font(.system(size: 16, weight: .semibold))
-                        Text("الإشارة، البرج، دمج الترددات، وضع الشبكة").font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                        Text("إشارة الراوتر").font(.pulse(size: 16, weight: .semibold))
+                        Text("الإشارة، البرج، دمج الترددات، وضع الشبكة").font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
                     }
                     Spacer()
                     Text(RouterController.modeName(router.netMode["NetworkMode"]))
-                        .font(.system(size: 13, weight: .semibold)).foregroundColor(Theme.green)
+                        .font(.pulse(size: 13, weight: .semibold)).foregroundColor(Theme.green)
                     Image(systemName: "chevron.left")
                 }
                 .foregroundColor(.white)
@@ -1013,7 +1043,7 @@ struct RouterView: View {
 
             if let s = router.status {
                 Text(s)
-                    .font(.footnote)
+                    .font(.pulse(size: 13))
                     .foregroundColor(.white)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1025,8 +1055,8 @@ struct RouterView: View {
                             HStack {
                                 Image(systemName: "wifi").foregroundColor(Theme.cyan)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("الواي فاي").font(.system(size: 16, weight: .semibold))
-                                    Text("الشبكات، دمج 2.4/5GHz، الأجهزة وقوتها").font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                                    Text("الواي فاي").font(.pulse(size: 16, weight: .semibold))
+                                    Text("الشبكات، دمج 2.4/5GHz، الأجهزة وقوتها").font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
                                 }
                                 Spacer()
                                 Image(systemName: "chevron.left")
@@ -1043,8 +1073,8 @@ struct RouterView: View {
                             HStack {
                                 Image(systemName: "location.north.line.fill").foregroundColor(Theme.cyan)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("توجيه الأنتينا").font(.system(size: 16, weight: .semibold))
-                                    Text("بوصلة + رادار + خريطة الأبراج").font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                                    Text("توجيه الأنتينا").font(.pulse(size: 16, weight: .semibold))
+                                    Text("بوصلة + رادار + خريطة الأبراج").font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
                                 }
                                 Spacer()
                                 Image(systemName: "chevron.left")
@@ -1060,9 +1090,9 @@ struct RouterView: View {
                             HStack {
                                 Image(systemName: "safari").foregroundColor(Theme.cyan)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("صفحة الراوتر").font(.system(size: 16, weight: .semibold))
+                                    Text("صفحة الراوتر").font(.pulse(size: 16, weight: .semibold))
                                     Text(router.pageOpened ? "مفتوحة • اضغط عشان تتصفح" : "اضغط عشان تفتحها وتتصفح")
-                                        .font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                                        .font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
                                 }
                                 Spacer()
                                 Image(systemName: "chevron.left")
@@ -1145,9 +1175,9 @@ struct SignalTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 12, weight: .medium)).foregroundColor(Theme.secondaryText)
+            Text(title).font(.pulse(size: 12, weight: .medium)).foregroundColor(Theme.secondaryText)
             Text(raw ?? "—")
-                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .font(.pulse(size: 20, weight: .bold, design: .rounded))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .monospacedDigit()
@@ -1155,7 +1185,7 @@ struct SignalTile: View {
                 .environment(\.layoutDirection, .leftToRight)
                 .numericTransition()
             if let q {
-                Text(q.text).font(.system(size: 12, weight: .semibold)).foregroundColor(q.color)
+                Text(q.text).font(.pulse(size: 12, weight: .semibold)).foregroundColor(q.color)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1194,14 +1224,14 @@ struct RouterAdvancedView: View {
 
                 if let e = router.advancedError {
                     GlassCard(title: "تنبيه", icon: "exclamationmark.triangle.fill", highlighted: true) {
-                        Text(e).font(.system(size: 15)).foregroundColor(.white)
+                        Text(e).font(.pulse(size: 15)).foregroundColor(.white)
                         Button("أعد المحاولة") { Task { await router.loadAdvanced() } }
                             .buttonStyle(SecondaryGlassButtonStyle())
                     }
                 }
 
                 if let s = router.advancedStatus {
-                    Text(s).font(.footnote).foregroundColor(.white)
+                    Text(s).font(.pulse(size: 13)).foregroundColor(.white)
                 }
 
                 LazyVGrid(columns: twoColumns(hSize == .regular), alignment: .leading, spacing: 16) {
@@ -1254,7 +1284,7 @@ struct RouterAdvancedView: View {
                 if let dl = sig["dlbandwidth"] { InfoRow(label: "عرض النطاق", value: dl) }
             }
             Text("حرّك الراوتر وراقب SINR و RSRP: كل ما زادت الأرقام (أقرب للصفر في RSRP) كان أفضل.")
-                .font(.footnote).foregroundColor(Theme.secondaryText)
+                .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
         }
     }
 
@@ -1267,7 +1297,7 @@ struct RouterAdvancedView: View {
                         Task { await router.setNetworkMode(m.code) }
                     } label: {
                         Text(m.title)
-                            .font(.system(size: 14, weight: current == m.code ? .bold : .regular))
+                            .font(.pulse(size: 14, weight: current == m.code ? .bold : .regular))
                             .foregroundColor(.white)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .glass(cornerRadius: 14, highlighted: current == m.code)
@@ -1276,7 +1306,7 @@ struct RouterAdvancedView: View {
                 }
             }
             if let current, !modes.contains(where: { $0.code == current }) {
-                Text("الوضع الحالي: \(current)").font(.footnote).foregroundColor(Theme.secondaryText)
+                Text("الوضع الحالي: \(current)").font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
             }
         }
     }
@@ -1290,7 +1320,7 @@ struct RouterAdvancedView: View {
                         if on { selectedBands.remove(b) } else { selectedBands.insert(b) }
                     } label: {
                         Text("B\(b)")
-                            .font(.system(size: 14, weight: on ? .bold : .regular, design: .rounded))
+                            .font(.pulse(size: 14, weight: on ? .bold : .regular, design: .rounded))
                             .foregroundColor(.white)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .glass(cornerRadius: 12, highlighted: on)
@@ -1309,7 +1339,7 @@ struct RouterAdvancedView: View {
                     .disabled(!loaded || selectedBands.isEmpty)
             }
             Text("تحذير: إذا قفلت على باند ما يغطي منطقتك بينقطع النت. ارجع اضغط \"الكل\".")
-                .font(.footnote).foregroundColor(Theme.orange)
+                .font(.pulse(size: 13)).foregroundColor(Theme.orange)
         }
     }
 
@@ -1329,7 +1359,7 @@ struct RouterAdvancedView: View {
 
     private var rebootCard: some View {
         GlassCard(title: "إعادة تشغيل", icon: "power") {
-            Text("يفيد إذا النت ثقيل أو بعد تغيير الباند.").font(.footnote).foregroundColor(Theme.secondaryText)
+            Text("يفيد إذا النت ثقيل أو بعد تغيير الباند.").font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
             Button("أعد تشغيل الراوتر") { confirmReboot = true }
                 .buttonStyle(SecondaryGlassButtonStyle())
         }
@@ -1360,7 +1390,7 @@ struct SpeedServersView: View {
                 if tester.loadingServers {
                     ProgressView().tint(.white).frame(maxWidth: .infinity)
                 } else if tester.servers.isEmpty {
-                    Text("ما لقيت سيرفرات. جرب مدينة ثانية أو \"الكل\".").font(.footnote).foregroundColor(Theme.secondaryText)
+                    Text("ما لقيت سيرفرات. جرب مدينة ثانية أو \"الكل\".").font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                 }
                 ForEach(tester.servers) { e in
                     Button {
@@ -1382,11 +1412,11 @@ struct SpeedServersView: View {
 
     private func row(title: String, sub: String, on: Bool) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 22))
+            Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.pulse(size: 22))
                 .foregroundColor(on ? Theme.mint : Theme.secondaryText)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
-                if !sub.isEmpty { Text(sub).font(.system(size: 12)).foregroundColor(Theme.secondaryText) }
+                Text(title).font(.pulse(size: 15, weight: .semibold)).foregroundColor(.white)
+                if !sub.isEmpty { Text(sub).font(.pulse(size: 12)).foregroundColor(Theme.secondaryText) }
             }
             Spacer()
         }
@@ -1418,18 +1448,18 @@ struct SpeedResultsView: View {
                     Button("تم") { presentationMode.wrappedValue.dismiss() }.buttonStyle(SecondaryGlassButtonStyle())
                 }
                 if tester.results.isEmpty {
-                    Text("ما فيه نتائج للحين. كل اختبار يخلص ينحفظ هنا.").font(.footnote).foregroundColor(Theme.secondaryText)
+                    Text("ما فيه نتائج للحين. كل اختبار يخلص ينحفظ هنا.").font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                 }
                 ForEach(tester.results) { r in
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text(Self.df.string(from: r.date)).font(.system(size: 13, weight: .semibold)).foregroundColor(.white)
+                            Text(Self.df.string(from: r.date)).font(.pulse(size: 13, weight: .semibold)).foregroundColor(.white)
                             Spacer()
                             Button { tester.deleteResult(r) } label: { Image(systemName: "trash").foregroundColor(.red) }
                                 .buttonStyle(.plain)
                         }
                         Text(([r.operatorName, r.server].filter { !$0.isEmpty }).joined(separator: " • "))
-                            .font(.system(size: 12)).foregroundColor(Theme.secondaryText).lineLimit(1)
+                            .font(.pulse(size: 12)).foregroundColor(Theme.secondaryText).lineLimit(1)
                         HStack(spacing: 8) {
                             stat("arrow.down", r.down.map { String(format: "%.1f", $0) }, "Mbps", Theme.cyan)
                             stat("arrow.up", r.up.map { String(format: "%.1f", $0) }, "Mbps", Theme.purple)
@@ -1456,9 +1486,9 @@ struct SpeedResultsView: View {
 
     private func stat(_ icon: String, _ v: String?, _ unit: String, _ c: Color) -> some View {
         VStack(spacing: 2) {
-            Image(systemName: icon).font(.system(size: 12)).foregroundColor(c)
-            Text(v ?? "—").font(.system(size: 16, weight: .bold, design: .rounded)).foregroundColor(.white)
-            Text(unit).font(.system(size: 10)).foregroundColor(Theme.secondaryText)
+            Image(systemName: icon).font(.pulse(size: 12)).foregroundColor(c)
+            Text(v ?? "—").font(.pulse(size: 16, weight: .bold, design: .rounded)).foregroundColor(.white)
+            Text(unit).font(.pulse(size: 10)).foregroundColor(Theme.secondaryText)
         }
         .frame(maxWidth: .infinity)
         .environment(\.layoutDirection, .leftToRight)
@@ -1501,29 +1531,29 @@ struct CustomDNSCard: View {
                 Task { await bench.testCustom(name: bench.draftName, primary: p, secondary: s2) }
             } label: {
                 HStack(spacing: 6) {
-                    if bench.customTesting { ProgressView().tint(Theme.base) }
+                    if bench.customTesting { ProgressView().tint(Theme.accent) }
                     Text(bench.customTesting ? "أختبره..." : "اختبر")
                 }
             }
             .buttonStyle(PrimaryGlassButtonStyle())
             .disabled(bench.customTesting)
-            if let error { Text(error).font(.footnote).foregroundColor(.red) }
+            if let error { Text(error).font(.pulse(size: 13)).foregroundColor(.red) }
 
             if let r = bench.customResult, !bench.customTesting {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(r.resolver.name).font(.system(size: 17, weight: .bold)).foregroundColor(.white)
+                    Text(r.resolver.name).font(.pulse(size: 17, weight: .bold)).foregroundColor(.white)
                     if let ms = r.medianMs {
                         Text(String(format: "%.0f ms • نجاح %.0f%%", ms, r.successRate * 100) + (rank.map { " • ترتيبه \($0) من \(bench.results.count)" } ?? ""))
-                            .font(.system(size: 14)).foregroundColor(.white)
+                            .font(.pulse(size: 14)).foregroundColor(.white)
                         Text(r.successRate >= 0.9 ? (ms < 40 ? "✅ شغال وسريع، تقدر تثبّته." : "✅ شغال، بس فيه أسرع منه في القائمة.") : "⚠️ يرد أحيانًا بس، ما أنصح فيه.")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.pulse(size: 14, weight: .semibold))
                             .foregroundColor(r.successRate >= 0.9 ? Theme.green : Theme.orange)
                     } else {
                         Text("❌ ما رد. هالعنوان ما يشتغل كـ DNS من شبكتك، لا تثبّته.")
-                            .font(.system(size: 14, weight: .semibold)).foregroundColor(.red)
+                            .font(.pulse(size: 14, weight: .semibold)).foregroundColor(.red)
                     }
                     if let ok = bench.customSecondaryOK {
-                        Text(ok ? "الثانوي شغال ✅" : "الثانوي ما رد ❌").font(.footnote).foregroundColor(ok ? Theme.green : .red)
+                        Text(ok ? "الثانوي شغال ✅" : "الثانوي ما رد ❌").font(.pulse(size: 13)).foregroundColor(ok ? Theme.green : .red)
                     }
                     if r.medianMs != nil {
                         Button("ثبّته في الراوتر") { apply(r.resolver) }
@@ -1536,13 +1566,13 @@ struct CustomDNSCard: View {
             }
 
             if !bench.custom.isEmpty {
-                Text("اللي أضفتها").font(.system(size: 13, weight: .semibold)).foregroundColor(.white)
+                Text("اللي أضفتها").font(.pulse(size: 13, weight: .semibold)).foregroundColor(.white)
                 ForEach(bench.custom, id: \.self) { c in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(c.name).font(.system(size: 14, weight: .semibold)).foregroundColor(.white)
+                            Text(c.name).font(.pulse(size: 14, weight: .semibold)).foregroundColor(.white)
                             Text(c.primary + (c.secondary == "—" ? "" : "  " + c.secondary))
-                                .font(.system(size: 12, design: .monospaced)).foregroundColor(Theme.secondaryText)
+                                .font(.pulse(size: 12, design: .monospaced)).foregroundColor(Theme.secondaryText)
                                 .environment(\.layoutDirection, .leftToRight)
                         }
                         Spacer()
@@ -1559,7 +1589,7 @@ struct CustomDNSCard: View {
                 }
             }
             Text("اللي تضيفه ينحفظ، ويدخل في \"اختبر كل سيرفرات DNS\" مع الباقي.")
-                .font(.footnote).foregroundColor(Theme.secondaryText)
+                .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
         }
     }
 }
@@ -1605,20 +1635,20 @@ struct DualSpeedPanel: View {
     private func card(_ title: String, _ icon: String, _ v: Double?, _ tint: Color, on: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 12, weight: .bold))
-                Text(title).font(.system(size: 13, weight: .semibold))
+                Image(systemName: icon).font(.pulse(size: 12, weight: .bold))
+                Text(title).font(.pulse(size: 13, weight: .semibold))
                 Spacer()
                 if on { Circle().fill(tint).frame(width: 7, height: 7) }
             }
             .foregroundColor(tint)
             Text(fmt(v))
-                .font(.system(size: 34, weight: .bold, design: .rounded))
+                .font(.pulse(size: 34, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundColor(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .environment(\.layoutDirection, .leftToRight)
-            Text("Mbps").font(.system(size: 11)).foregroundColor(Theme.secondaryText)
+            Text("Mbps").font(.pulse(size: 11)).foregroundColor(Theme.secondaryText)
             GeometryReader { g in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.white.opacity(0.1))
@@ -1652,12 +1682,132 @@ struct DualSpeedPanel: View {
 
     private func stat(_ t: String, _ v: Double?, _ on: Bool) -> some View {
         HStack(spacing: 6) {
-            Text(t).font(.system(size: 13)).foregroundColor(Theme.secondaryText)
+            Text(t).font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
             Text(v.map { String(format: "%.0f", $0) } ?? "—")
-                .font(.system(size: 18, weight: .bold, design: .rounded)).monospacedDigit()
+                .font(.pulse(size: 18, weight: .bold, design: .rounded)).monospacedDigit()
                 .foregroundColor(on ? Theme.orange : .white)
-            Text("ms").font(.system(size: 11)).foregroundColor(Theme.secondaryText)
+            Text("ms").font(.pulse(size: 11)).foregroundColor(Theme.secondaryText)
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+
+// MARK: - تصميم "نبض حيّ": حلقات السرعة وشريط نبض البنق
+
+struct PressScaleStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: configuration.isPressed)
+    }
+}
+
+struct PulseHero: View {
+    let value: Double?
+    let label: String
+    let running: Bool
+    let date: Date
+
+    /// المقياس يكبر تلقائي: 500 ثم 1000 ثم 2000
+    private var fraction: Double {
+        let v = value ?? 0
+        let top = v <= 500 ? 500.0 : (v <= 1000 ? 1000 : 2000)
+        return min(1, max(0, v / top))
+    }
+
+    private var text: String {
+        guard let v = value else { return "—" }
+        return String(format: v >= 100 ? "%.0f" : (v >= 10 ? "%.1f" : "%.2f"), v)
+    }
+
+    var body: some View {
+        let t = date.timeIntervalSinceReferenceDate
+        let breathe = running ? 1 + 0.035 * sin(t * 2.4) : 1
+        ZStack {
+            ForEach(0..<3, id: \.self) { i in
+                Circle()
+                    .stroke(Theme.accent.opacity([0.10, 0.18, 0.30][i]), lineWidth: 1)
+                    .scaleEffect([1.0, 0.87, 0.73][i] * (running ? 1 + 0.02 * sin(t * 2.4 - Double(i) * 0.7) : 1))
+            }
+            Circle()
+                .fill(Theme.accent.opacity(0.06))
+                .overlay(Circle().stroke(Theme.accent.opacity(0.55), lineWidth: 1.5))
+                .scaleEffect(0.59 * breathe)
+            // قوس التقدم على الحلقة الخارجية + النقطة اللي تدور معه
+            Circle()
+                .trim(from: 0, to: fraction)
+                .stroke(Theme.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            GeometryReader { g in
+                let r = min(g.size.width, g.size.height) / 2
+                let a = (fraction * 360 - 90) * .pi / 180
+                Circle()
+                    .fill(Theme.accent)
+                    .frame(width: 10, height: 10)
+                    .shadow(color: Theme.accent.opacity(0.8), radius: running ? 8 : 0)
+                    .position(x: g.size.width / 2 + r * cos(a), y: g.size.height / 2 + r * sin(a))
+            }
+            .environment(\.layoutDirection, .leftToRight)
+            VStack(spacing: 4) {
+                Text(text)
+                    .font(.pulse(size: 112, weight: .ultraLight))
+                    .tracking(-4)
+                    .monospacedDigit()
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .environment(\.layoutDirection, .leftToRight)
+                Text(label)
+                    .font(.pulse(size: 14))
+                    .foregroundColor(Theme.secondaryText)
+            }
+            .padding(.horizontal, 40)
+        }
+        .frame(width: 320, height: 320)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(text) \(label)")
+    }
+}
+
+struct PingPulseBars: View {
+    let samples: [Double]
+    private let count = 26
+
+    private func bar(_ i: Int, pts: [Double], maxV: Double, height: CGFloat) -> some View {
+        let idx = i - (count - pts.count)
+        let has = idx >= 0
+        let h: CGFloat = has ? max(6, CGFloat(pts[idx] / maxV) * height) : 6
+        let last = has && idx == pts.count - 1
+        let fade: Double = has ? 0.25 + 0.55 * Double(idx + 1) / Double(max(pts.count, 1)) : 0.12
+        return Capsule()
+            .fill(last ? Theme.accent : Color.white.opacity(fade))
+            .frame(width: 4, height: h)
+            .frame(maxWidth: .infinity, alignment: .bottom)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            GeometryReader { g in
+                let pts = Array(samples.suffix(count))
+                let maxV = max(pts.max() ?? 1, 1)
+                HStack(alignment: .bottom, spacing: 0) {
+                    ForEach(0..<count, id: \.self) { i in
+                        bar(i, pts: pts, maxV: maxV, height: g.size.height)
+                    }
+                }
+                .frame(height: g.size.height, alignment: .bottom)
+                .animation(.spring(response: 0.3, dampingFraction: 0.7), value: samples.count)
+            }
+            .frame(height: 44)
+            .environment(\.layoutDirection, .leftToRight)
+            Text(samples.isEmpty ? "نبض البنق يظهر أثناء الفحص" : "نبض البنق · \(samples.count) قراءة")
+                .font(.pulse(size: 12))
+                .foregroundColor(Theme.secondaryText)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(samples.isEmpty ? "نبض البنق" : "نبض البنق، آخر قراءة \(Int(samples.last ?? 0)) ملي ثانية")
     }
 }

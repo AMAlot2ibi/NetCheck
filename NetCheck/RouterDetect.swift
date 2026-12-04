@@ -62,9 +62,6 @@ extension RouterController {
         guard let html = await fetch("http://\(ip)/") else { return nil }
         let low = html.lowercased()
         let title = firstMatch(#"(?is)<title>\s*([^<]{1,80})\s*</title>"#, in: html) ?? ""
-        if low.contains("netduma") || low.contains("dumaos") {
-            return DetectedRouter(ip: ip, kind: .netduma, name: low.contains("dumaos") ? "NetDuma R2/R3 (DumaOS)" : "NetDuma R1")
-        }
         for b in fiberBrands where b.keys.contains(where: { low.contains($0) }) {
             let model = firstMatch(b.model, in: title + " " + html.prefix(60_000)) ?? ""
             let name = [b.brand, model].filter { !$0.isEmpty }.joined(separator: " ")
@@ -80,7 +77,7 @@ extension RouterController {
         detecting = true
         defer { detecting = false }
         var ips: [String] = []
-        for ip in [routerIP, gateway ?? "", "192.168.8.1", "192.168.100.1", "192.168.1.1", "192.168.0.1", "192.168.88.1", "192.168.77.1", "10.0.0.1"]
+        for ip in [routerIP, gateway ?? "", "192.168.8.1", "192.168.100.1", "192.168.1.1", "192.168.0.1", "10.0.0.1"]
         where !ip.isEmpty && !ips.contains(ip) { ips.append(ip) }
         for ip in ips {
             if let d = await Self.identify(ip: ip) {
@@ -88,7 +85,6 @@ extension RouterController {
                 let target: RouterProfile
                 switch d.kind {
                 case .cpe, .hilink: target = .huawei
-                case .netduma: target = d.name.contains("R1") ? .netdumaR1 : .netdumaR23
                 case .fiber, .unknown: target = .fiber
                 }
                 if target != profile { switchProfile(target) }
