@@ -3,7 +3,7 @@ name: Deploy website
 on:
   push:
     branches: [main]
-    paths: ['web/**', 'docs/**', '.github/workflows/pages.yml']
+    paths: ['web/**', 'docs/**', 'extension/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -28,6 +28,7 @@ jobs:
           mkdir -p _site
           cp -r web/. _site/
           cp docs/privacy.html docs/support.html _site/ 2>/dev/null || true
+          (cd extension && zip -qr ../_site/pingah-extension.zip .)
           touch _site/.nojekyll
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

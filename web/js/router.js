@@ -34,7 +34,7 @@ export async function initRouter() {
           <li>افتح <code dir="ltr">chrome://extensions</code> أو <code dir="ltr">edge://extensions</code> وفعّل "وضع المطوّر".</li>
           <li>اضغط "تحميل غير مضغوط" واختر المجلد، ثم حدّث هالصفحة.</li>
         </ol>
-        <div class="actions"><a class="btn primary" id="extDl" href="#" aria-disabled="true">الإضافة قيد التجهيز</a></div>
+        <div class="actions"><a class="btn primary" id="extDl" href="pingah-extension.zip" download>حمّل الإضافة</a></div>
         <p class="muted small" style="margin:0">تشتغل على كروم وإيدج في الكمبيوتر. في الجوال استخدم تطبيق بِنقة للآيفون.</p>
       </div>`;
     return;

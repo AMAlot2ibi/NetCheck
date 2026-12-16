@@ -4,6 +4,6 @@ export const SUPABASE_URL = '';
 export const SUPABASE_ANON_KEY = '';
 
 // معرّف إضافة بِنقة للمتصفح (ثابت لأنه مبني على المفتاح في manifest.json)
-export const EXTENSION_ID = '';
+export const EXTENSION_ID = 'ghknbdobfdblbdjejjgpnckhncoiadhf';
 
 export const authConfigured = () => !!(SUPABASE_URL && SUPABASE_ANON_KEY);
