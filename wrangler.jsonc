@@ -1,6 +1,7 @@
 {
   // بِنقة: موقع ثابت على Cloudflare Workers (الملفات تنبني في _site عن طريق build-site.sh)
   "name": "pingah",
+  "account_id": "c2250e238b9036b77840b44d38463032",
   "compatibility_date": "2026-12-01",
   "assets": {
     "directory": "./_site"
