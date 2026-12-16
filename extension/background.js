@@ -189,4 +189,4 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   return true; // رد غير متزامن
 });
 
-chrome.action.onClicked.addListener(() => chrome.tabs.create({ url: 'https://amalot2ibi.github.io/NetCheck/#router' }));
+chrome.action.onClicked.addListener(() => chrome.tabs.create({ url: 'https://pingah.pages.dev/#router' }));

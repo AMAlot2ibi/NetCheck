@@ -26,6 +26,7 @@ function show(name, first = false) {
 function startApp(user) {
   const auth = document.getElementById('auth'); const app = document.getElementById('app');
   document.getElementById('userEmail').textContent = user?.email || '';
+  document.querySelector('.account').hidden = !user;
   const go = () => {
     auth.hidden = true; app.hidden = false;
     initSpeed(); initLoad(); initMonitor(); initDNS(); initDataCenters(); initRouter();

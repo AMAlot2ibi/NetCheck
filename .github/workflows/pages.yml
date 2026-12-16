@@ -1,9 +1,7 @@
 name: Deploy website
 
+# الموقع ينشر الحين على Cloudflare Pages؛ هذا يدوي فقط كبديل
 on:
-  push:
-    branches: [main]
-    paths: ['web/**', 'docs/**', 'extension/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -24,12 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Assemble site (web app at root, legal pages kept)
-        run: |
-          mkdir -p _site
-          cp -r web/. _site/
-          cp docs/privacy.html docs/support.html _site/ 2>/dev/null || true
-          (cd extension && zip -qr ../_site/pingah-extension.zip .)
-          touch _site/.nojekyll
+        run: bash build-site.sh
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

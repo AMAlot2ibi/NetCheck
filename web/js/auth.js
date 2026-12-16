@@ -1,5 +1,5 @@
 // الدخول بالبريد + رمز من ٦ أرقام (Supabase Auth — Email OTP)
-import { SUPABASE_URL, SUPABASE_ANON_KEY, authConfigured } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, authConfigured, REQUIRE_LOGIN } from './config.js';
 import { reveal } from './motion.js';
 
 let supabase = null;
@@ -8,6 +8,7 @@ export const getClient = () => supabase;
 export async function initAuth(onSignedIn) {
   const $ = (id) => document.getElementById(id);
   const authEl = $('auth');
+  if (!REQUIRE_LOGIN) { onSignedIn(null); return; }
 
   if (!authConfigured()) {
     // ما فيه مفاتيح بعد: نعرض الشاشة مع ملاحظة، ونسمح بالتجربة عشان تشوف الموقع
