@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "بِنقة — جسر الراوتر",
   "short_name": "بِنقة",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "يوصل موقع بِنقة براوترك في البيت عشان تقرأ الإشارة وتتحكم بالنطاقات والبورتات. ما يتصل إلا بعناوين الشبكة المحلية.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAv26f7RgrpmYESPHo3Sr7b7pCJORp6X8P5q5/i4x4yCWcBSu56JZIHqJHhdd7HTNbl/K50NMpGrt7IzuZGG26QFjO/Esp9zWwZgi96kW8oA61a96Dnn4O+amqRfg5RqL7ZWzNKCuUq3Zzqkgo+t1IoqvE3AWgv0SKDJrjAQXN9hwSV9zrAaQ/S7k1raVxERc3E9vOgPchjvDQyXUHPy3ZIRgosL9GMZw4XLFKMFSLfb7m6pL4cX9LM3fxO+86gYqm7aFq/NmazYNSZ7i+5VJ/rgp0ESbU6OfONLvu+HW+E+hW95azsDSCyO0QtwkWiiOriunBK6FPDCQMZ541hb8EcQIDAQAB",
   "icons": {
@@ -30,8 +30,8 @@
   ],
   "externally_connectable": {
     "matches": [
+      "https://pingah.mjood-2216.workers.dev/*",
       "https://pingah.pages.dev/*",
-      "https://amalot2ibi.github.io/*",
       "http://localhost/*",
       "http://127.0.0.1/*"
     ]
