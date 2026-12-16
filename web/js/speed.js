@@ -20,13 +20,15 @@ export function initSpeed() {
 
   /* ---------- اختيار السيرفر: تلقائي (Cloudflare) أو Speedtest في الرياض/الشرقية/جدة ---------- */
   const CITY = { riyadh: 'الرياض', dammam: 'الشرقية', jeddah: 'جدة' };
+  const AR_CITY = { Riyadh: 'الرياض', Dammam: 'الدمام', Khobar: 'الخبر', Dhahran: 'الظهران', Jeddah: 'جدة', Jiddah: 'جدة', Makkah: 'مكة' };
+  const short = (sp) => (/stc|saudi telecom/i.test(sp) ? 'STC' : /mobily/i.test(sp) ? 'موبايلي' : /zain/i.test(sp) ? 'زين' : /go telecom|atheeb/i.test(sp) ? 'GO' : sp.split(/[(-]/)[0].trim());
   const cityChips = [...document.querySelectorAll('#srvPick [data-city]')];
   const list = $('srvList');
   const credit = () => {
     $('srvCredit').innerHTML = server.kind === 'ookla'
       ? `القياس عبر سيرفرات <b>Speedtest® by Ookla</b> · ${server.sponsor} (${server.name})`
       : 'القياس عبر شبكة Cloudflare';
-    $('srvLabel').textContent = server.kind === 'ookla' ? `سيرفر Speedtest · ${server.sponsor} · ${server.name}` : cfLabel;
+    $('srvLabel').textContent = server.kind === 'ookla' ? `سيرفر Speedtest · ${short(server.sponsor)} · ${AR_CITY[server.name] || server.name}` : cfLabel;
   };
   const pickServer = (s, save = true) => {
     server = s ? ooklaServer(s) : CLOUDFLARE;
@@ -49,7 +51,7 @@ export function initSpeed() {
     }));
     const ok = scored.filter(x => x.ms != null).sort((a, b) => a.ms - b.ms);
     if (!ok.length) { list.innerHTML = '<span class="muted small">سيرفرات هالمدينة ما ردّت من المتصفح. جرّب مدينة ثانية أو "تلقائي".</span>'; pickServer(null, false); return; }
-    list.innerHTML = ok.map(x => `<button type="button" class="chip" data-host="${x.host}" aria-pressed="false">${x.sponsor} <small>${Math.round(x.ms)} ms</small></button>`).join('');
+    list.innerHTML = ok.map(x => `<button type="button" class="chip" data-host="${x.host}" aria-pressed="false">${short(x.sponsor)} · ${AR_CITY[x.name] || x.name} <small>${Math.round(x.ms)} ms</small></button>`).join('');
     [...list.children].forEach(c => c.onclick = () => pickServer(ok.find(x => x.host === c.dataset.host)));
     const saved = keep && pref.get('speedServer', null);
     pickServer(ok.find(x => x.host === saved?.host) || ok[0]);
