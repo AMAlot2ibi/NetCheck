@@ -1,0 +1,148 @@
+// البنق تحت الضغط + مراقبة البنق + DNS + مراكز البيانات
+import { cfPing, awsPing, backgroundLoad, median, sleep, DNS_PROVIDERS, dnsTest, REGIONS, regionPing } from './net.js';
+import { SmoothNumber } from './motion.js';
+import { pref } from './store.js';
+
+const $ = (id) => document.getElementById(id);
+const ms = (v) => (v == null ? '—' : `${Math.round(v)} ms`);
+
+/* ---------- البنق تحت الضغط ---------- */
+export function initLoad() {
+  const btn = $('loadStart'); let busy = false;
+  const setBar = (id, v, max) => { $(id).style.width = v == null ? '0' : `${Math.min(100, (v / max) * 100)}%`; };
+  const sample = async (secs, warm = 1200) => {
+    await sleep(warm); const xs = []; const end = performance.now() + secs * 1000;
+    while (performance.now() < end) { const v = await cfPing(); if (v != null) xs.push(v); await sleep(200); }
+    return median(xs);
+  };
+  const grade = (inc) => {
+    if (inc < 5) return ['A+', 'ممتاز جداً', 'البنق ما تأثر تقريباً. مثالي للألعاب حتى لو أحد يحمّل.'];
+    if (inc < 30) return ['A', 'ممتاز', 'زيادة بسيطة ما تحس فيها في اللعب.'];
+    if (inc < 60) return ['B', 'جيد', 'زيادة ملحوظة وقت التحميل، بس اللعب يمشي.'];
+    if (inc < 200) return ['C', 'متوسط', 'وقت التحميل بتحس بلاق. فعّل QoS في الراوتر إذا يدعمه.'];
+    if (inc < 400) return ['D', 'ضعيف', 'التحميل يخرب اللعب. حدّد سرعة التحميل أو فعّل QoS.'];
+    return ['F', 'سيئ', 'البنق ينفجر تحت الضغط. الخط أو الراوتر يحتاج ضبط.'];
+  };
+  btn.addEventListener('click', async () => {
+    if (busy) return; busy = true; btn.disabled = true; $('loadGrade').hidden = true;
+    ['vIdle', 'vDown', 'vUp'].forEach(i => ($(i).textContent = '—')); ['bIdle', 'bDown', 'bUp'].forEach(i => setBar(i, null, 1));
+    try {
+      $('loadStatus').textContent = 'نقيس البنق والخط فاضي...';
+      const idle = await sample(4, 0); $('vIdle').textContent = ms(idle);
+      $('loadStatus').textContent = 'نحمّل بأقصى سرعة ونقيس البنق...';
+      let L = backgroundLoad('down', 9); const dn = await sample(6); L.stop(); await L.done.catch(() => {});
+      $('vDown').textContent = ms(dn);
+      $('loadStatus').textContent = 'نرفع بأقصى سرعة ونقيس البنق...';
+      L = backgroundLoad('up', 9); const up = await sample(6); L.stop(); await L.done.catch(() => {});
+      $('vUp').textContent = ms(up);
+      const max = Math.max(idle || 0, dn || 0, up || 0, 1) * 1.15;
+      setBar('bIdle', idle, max); setBar('bDown', dn, max); setBar('bUp', up, max);
+      const inc = Math.max((dn ?? idle) - idle, (up ?? idle) - idle, 0);
+      const [g, t, x] = grade(inc);
+      $('gLetter').textContent = g; $('gTitle').textContent = `${t} · زيادة ${Math.round(inc)} ms`; $('gText').textContent = x;
+      $('loadGrade').hidden = false; $('loadStatus').textContent = '';
+    } catch { $('loadStatus').textContent = 'تعذّر الاختبار. تأكد من الاتصال.'; }
+    busy = false; btn.disabled = false; btn.textContent = 'أعد الاختبار';
+  });
+}
+
+/* ---------- مراقبة البنق ---------- */
+export function initMonitor() {
+  const btn = $('monStart'); const sel = $('monTarget'); const cv = $('monChart');
+  sel.value = pref.get('monTarget', 'cf');
+  sel.addEventListener('change', () => pref.set('monTarget', sel.value));
+  const now = new SmoothNumber($('mNow'), { tau: 0.35 });
+  let on = false, data = [], lost = 0, total = 0;
+
+  const draw = () => {
+    const dpr = devicePixelRatio || 1; const w = cv.clientWidth, h = cv.clientHeight;
+    cv.width = w * dpr; cv.height = h * dpr; const c = cv.getContext('2d'); c.scale(dpr, dpr);
+    c.clearRect(0, 0, w, h);
+    const pts = data.slice(-120); if (!pts.length) return;
+    const valid = pts.filter(v => v != null); const max = Math.max(50, ...valid) * 1.2;
+    const avg = valid.reduce((a, b) => a + b, 0) / (valid.length || 1);
+    c.strokeStyle = 'rgba(255,255,255,.12)'; c.setLineDash([4, 4]); c.beginPath();
+    const ay = h - (avg / max) * (h - 20) - 10; c.moveTo(0, ay); c.lineTo(w, ay); c.stroke(); c.setLineDash([]);
+    c.strokeStyle = '#FF8A3D'; c.lineWidth = 2; c.lineJoin = 'round'; c.beginPath();
+    let pen = false;
+    pts.forEach((v, i) => {
+      const x = (i / 119) * w;
+      if (v == null) { pen = false; c.fillStyle = '#FF6B6B'; c.fillRect(x - 1, h - 12, 3, 10); return; }
+      const y = h - (v / max) * (h - 20) - 10;
+      pen ? c.lineTo(x, y) : c.moveTo(x, y); pen = true;
+    });
+    c.stroke();
+  };
+
+  const loop = async () => {
+    while (on) {
+      const t = sel.value;
+      const v = t === 'cf' ? await cfPing() : await awsPing(t);
+      total++; if (v == null) lost++;
+      data.push(v); if (data.length > 3600) data.shift();
+      const valid = data.filter(x => x != null);
+      now.set(v ?? undefined);
+      $('mAvg').textContent = valid.length ? Math.round(valid.reduce((a, b) => a + b, 0) / valid.length) : '—';
+      $('mMax').textContent = valid.length ? Math.round(Math.max(...valid)) : '—';
+      $('mLoss').textContent = ((lost / total) * 100).toFixed(1);
+      draw(); await sleep(1000);
+    }
+  };
+  btn.addEventListener('click', () => {
+    on = !on; btn.textContent = on ? 'إيقاف' : 'ابدأ';
+    if (on) { data = []; lost = 0; total = 0; if (sel.value !== 'cf') awsPing(sel.value); loop(); }
+  });
+  addEventListener('resize', draw);
+}
+
+/* ---------- DNS ---------- */
+export function initDNS() {
+  const btn = $('dnsStart'); const list = $('dnsList');
+  const render = (rows) => {
+    const ok = rows.filter(r => r.ms != null).sort((a, b) => a.ms - b.ms);
+    const bad = rows.filter(r => r.ms === null);
+    const pend = rows.filter(r => r.ms === undefined);
+    const max = Math.max(1, ...ok.map(r => r.ms));
+    list.innerHTML = [...ok, ...pend, ...bad].map(r => `
+      <li><div><b>${r.name}</b> <span class="ip">${r.ip}</span></div>
+      <span class="ms">${r.ms === undefined ? '...' : r.ms === null ? '<span class="muted small">غير متاح من المتصفح</span>' : `${Math.round(r.ms)} ms`}</span>
+      ${r.ms ? `<div class="track"><i class="${r === ok[0] ? 'acc' : ''}" style="width:${(r.ms / max) * 100}%"></i></div>` : ''}</li>`).join('');
+  };
+  btn.addEventListener('click', async () => {
+    btn.disabled = true; const rows = DNS_PROVIDERS.map(p => ({ ...p, ms: undefined })); render(rows);
+    for (let i = 0; i < rows.length; i++) { rows[i] = await dnsTest(DNS_PROVIDERS[i]); render(rows); }
+    btn.disabled = false; btn.textContent = 'أعد المقارنة';
+  });
+}
+
+/* ---------- مراكز البيانات ---------- */
+export function initDataCenters() {
+  let map = null; const markers = {};
+  const color = (v) => (v == null ? '#555' : v < 50 ? '#5BD68A' : v < 100 ? '#FFCC4D' : '#FF6B6B');
+  const ensureMap = () => {
+    if (map || !window.L) return;
+    map = L.map('dcMap', { zoomControl: true, attributionControl: true }).setView([30, 40], 3);
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+      maxZoom: 8, attribution: '&copy; OpenStreetMap &copy; CARTO'
+    }).addTo(map);
+    REGIONS.forEach(r => {
+      markers[r.id] = L.circleMarker([r.lat, r.lng], { radius: 8, color: '#FF8A3D', weight: 1.5, fillColor: '#555', fillOpacity: .9 })
+        .addTo(map).bindTooltip(r.name, { direction: 'top' });
+    });
+  };
+  const list = $('dcList');
+  const render = (res) => {
+    const rows = REGIONS.map(r => ({ ...r, ms: res[r.id] })).sort((a, b) => (a.ms ?? 1e9) - (b.ms ?? 1e9));
+    list.innerHTML = rows.map(r => `<li><span>${r.name} <span class="muted small" dir="ltr">${r.id}</span></span><span class="ms" style="color:${r.ms != null ? color(r.ms) : 'var(--muted)'}">${r.ms === undefined ? '...' : ms(r.ms)}</span></li>`).join('');
+    rows.forEach(r => markers[r.id]?.setStyle({ fillColor: color(r.ms) }).setTooltipContent(`${r.name} · ${ms(r.ms)}`));
+  };
+  document.addEventListener('pingah:view', (e) => { if (e.detail === 'map') { ensureMap(); setTimeout(() => map?.invalidateSize(), 350); } });
+  const btn = $('mapStart');
+  render(Object.fromEntries(REGIONS.map(r => [r.id, null])));
+  btn.addEventListener('click', async () => {
+    ensureMap(); btn.disabled = true; const res = {};
+    REGIONS.forEach(r => (res[r.id] = undefined)); render(res);
+    await Promise.all(REGIONS.map(async r => { res[r.id] = await regionPing(r.id); render(res); }));
+    btn.disabled = false; btn.textContent = 'أعد القياس';
+  });
+}

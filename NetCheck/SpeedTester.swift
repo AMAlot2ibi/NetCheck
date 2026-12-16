@@ -675,7 +675,7 @@ final class SpeedTester: ObservableObject {
             lastT = now
             // السرعة المباشرة: آخر نص ثانية (بدون تنعيم بطيء)
             window.append((now, b))
-            while window.count > 2, now - window[0].0 > 0.5 { window.removeFirst() }
+            while window.count > 2, now - window[0].0 > 1.5 { window.removeFirst() }
             let dt = now - window[0].0
             if dt > 0 { liveMbps = Double(b - window[0].1) * 8 / dt / 1_000_000 }
         }

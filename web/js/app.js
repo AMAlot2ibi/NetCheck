@@ -1,0 +1,43 @@
+import { initAuth, signOut } from './auth.js';
+import { reveal, swap } from './motion.js';
+import { initSpeed } from './speed.js';
+import { initLoad, initMonitor, initDNS, initDataCenters } from './tools.js';
+import { initRouter } from './router.js';
+import { pref } from './store.js';
+
+try { performance.setResourceTimingBufferSize(2000); } catch {}
+addEventListener('pingah:clear-timings', () => performance.clearResourceTimings());
+setInterval(() => performance.clearResourceTimings(), 60000);
+
+const views = [...document.querySelectorAll('.view')];
+const tabs = [...document.querySelectorAll('.tabs a')];
+let current = null;
+
+function show(name, first = false) {
+  const next = views.find(v => v.dataset.view === name) || views[0];
+  tabs.forEach(t => (t.dataset.tab === next.dataset.view ? t.setAttribute('aria-current', 'page') : t.removeAttribute('aria-current')));
+  if (first) { views.forEach(v => (v.hidden = v !== next)); reveal(next, { delay: 0.15 }); }
+  else swap(current, next);
+  current = next;
+  pref.set('lastTab', next.dataset.view);
+  document.dispatchEvent(new CustomEvent('pingah:view', { detail: next.dataset.view }));
+}
+
+function startApp(user) {
+  const auth = document.getElementById('auth'); const app = document.getElementById('app');
+  document.getElementById('userEmail').textContent = user?.email || '';
+  const go = () => {
+    auth.hidden = true; app.hidden = false;
+    initSpeed(); initLoad(); initMonitor(); initDNS(); initDataCenters(); initRouter();
+    const start = location.hash.slice(1) || pref.get('lastTab', 'speed');
+    show(start, true);
+    reveal(document.querySelector('.topbar'));
+  };
+  if (!auth.hidden && window.gsap && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    gsap.to(auth, { opacity: 0, duration: 0.35, ease: 'power1.in', onComplete: () => { gsap.set(auth, { clearProps: 'opacity' }); go(); } });
+  } else go();
+}
+
+addEventListener('hashchange', () => show(location.hash.slice(1)));
+document.getElementById('logout').addEventListener('click', signOut);
+initAuth(startApp);

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#FF8A3D" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#FF8A3D" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="core" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#FF8A3D" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#FF8A3D" stop-opacity="0.04"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="224" fill="#000"/>
+  <circle cx="512" cy="512" r="400" fill="none" stroke="#FF8A3D" stroke-opacity="0.16" stroke-width="10"/>
+  <circle cx="512" cy="512" r="330" fill="none" stroke="#FF8A3D" stroke-opacity="0.30" stroke-width="10"/>
+  <circle cx="512" cy="512" r="258" fill="url(#core)" stroke="#FF8A3D" stroke-opacity="0.75" stroke-width="12"/>
+  <!-- قوس السرعة على الحلقة الخارجية (من فوق باتجاه عقارب الساعة ~ 240°) -->
+  <path d="M512 112 A400 400 0 1 1 165.6 712" fill="none" stroke="#FF8A3D" stroke-width="22" stroke-linecap="round"/>
+  <circle cx="165.6" cy="712" r="70" fill="url(#glow)"/>
+  <circle cx="165.6" cy="712" r="30" fill="#FF8A3D"/>
+  <!-- نبض البنق في الوسط -->
+  <path d="M352 520 L432 520 L466 440 L512 610 L556 470 L584 520 L672 520" fill="none" stroke="#FFFFFF" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

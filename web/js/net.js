@@ -1,0 +1,145 @@
+// محركات القياس من المتصفح (Cloudflare speed + AWS ping + DNS عبر HTTPS)
+const CF = 'https://speed.cloudflare.com';
+
+export const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+export const jitterOf = (a) => a.length < 2 ? null : a.slice(1).reduce((t, v, i) => t + Math.abs(v - a[i]), 0) / (a.length - 1);
+export const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+/** زمن الطلب بدقة: نستخدم Resource Timing إذا السيرفر يسمح، وإلا الفرق الزمني */
+async function timedFetch(url, opts = {}, timeout = 2500) {
+  const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), timeout);
+  const u = url + (url.includes('?') ? '&' : '?') + 'r=' + Math.random().toString(36).slice(2);
+  const t0 = performance.now();
+  try {
+    const res = await fetch(u, { cache: 'no-store', signal: ctl.signal, ...opts });
+    if (opts.mode !== 'no-cors') await res.arrayBuffer();
+    const t1 = performance.now();
+    const e = performance.getEntriesByName(u).pop();
+    if (e && e.responseStart > 0 && e.requestStart > 0) return e.responseStart - e.requestStart;
+    return t1 - t0;
+  } catch { return null; } finally { clearTimeout(to); }
+}
+
+export const cfPing = () => timedFetch(`${CF}/__down?bytes=0`);
+export const awsPing = (region) => timedFetch(`https://dynamodb.${region}.amazonaws.com/ping`, { mode: 'no-cors' });
+
+export async function cfMeta() {
+  try { const r = await fetch(`${CF}/meta`, { cache: 'no-store' }); return await r.json(); } catch { return null; }
+}
+
+/**
+ * قياس الإنتاجية الحية: نافذة متحركة ١.٥ ثانية تُحدّث كل ٢٥٠ms.
+ * onLive(mbps) للعرض الهادئ، والنتيجة النهائية تستبعد أول ١.٥ ثانية (تسخين).
+ */
+function meter(onLive) {
+  let bytes = 0; const t0 = performance.now(); const hist = [[t0, 0]];
+  const iv = setInterval(() => {
+    const now = performance.now(); hist.push([now, bytes]);
+    while (hist.length > 2 && now - hist[0][0] > 1500) hist.shift();
+    const dt = (now - hist[0][0]) / 1000;
+    if (dt > 0.2) onLive?.(((bytes - hist[0][1]) * 8) / dt / 1e6);
+  }, 250);
+  let warmBytes = null, warmT = null;
+  return {
+    add(n) { bytes += n; const now = performance.now(); if (warmBytes == null && now - t0 > 1500) { warmBytes = bytes; warmT = now; } },
+    stop() {
+      clearInterval(iv); const now = performance.now();
+      if (warmBytes == null) return (bytes * 8) / ((now - t0) / 1000) / 1e6;
+      return ((bytes - warmBytes) * 8) / ((now - warmT) / 1000) / 1e6;
+    }
+  };
+}
+
+export async function download({ seconds = 10, streams = 4, onLive, signal } = {}) {
+  const m = meter(onLive); const end = performance.now() + seconds * 1000;
+  const worker = async () => {
+    while (performance.now() < end && !signal?.aborted) {
+      const ctl = new AbortController(); const stop = () => ctl.abort();
+      signal?.addEventListener('abort', stop, { once: true });
+      const killer = setTimeout(stop, Math.max(0, end - performance.now()));
+      try {
+        const res = await fetch(`${CF}/__down?bytes=50000000&r=${Math.random()}`, { cache: 'no-store', signal: ctl.signal });
+        const reader = res.body.getReader();
+        for (;;) { const { done, value } = await reader.read(); if (done) break; m.add(value.byteLength); }
+      } catch { /* انتهى الوقت أو انقطع */ } finally { clearTimeout(killer); }
+    }
+  };
+  await Promise.all(Array.from({ length: streams }, worker));
+  return m.stop();
+}
+
+export async function upload({ seconds = 8, streams = 3, onLive, signal } = {}) {
+  const m = meter(onLive); const end = performance.now() + seconds * 1000;
+  const blob = new Blob([new Uint8Array(4 * 1024 * 1024)]);
+  const worker = () => new Promise((resolve) => {
+    const loop = () => {
+      if (performance.now() >= end || signal?.aborted) return resolve();
+      const xhr = new XMLHttpRequest(); let sent = 0;
+      xhr.open('POST', `${CF}/__up`);
+      xhr.upload.onprogress = (e) => { m.add(e.loaded - sent); sent = e.loaded; };
+      xhr.onloadend = loop;
+      const killer = setTimeout(() => xhr.abort(), Math.max(0, end - performance.now()));
+      xhr.addEventListener('loadend', () => clearTimeout(killer));
+      signal?.addEventListener('abort', () => xhr.abort(), { once: true });
+      xhr.send(blob);
+    };
+    loop();
+  });
+  await Promise.all(Array.from({ length: streams }, worker));
+  return m.stop();
+}
+
+/** حمل في الخلفية (لاختبار البنق تحت الضغط) */
+export function backgroundLoad(kind, seconds) {
+  const ctl = new AbortController();
+  const p = (kind === 'down' ? download : upload)({ seconds, signal: ctl.signal });
+  return { done: p, stop: () => ctl.abort() };
+}
+
+// مزوّدو DNS عبر HTTPS (JSON). بعض المزوّدين ما يسمحون من المتصفح، ونعرضهم كذا.
+export const DNS_PROVIDERS = [
+  { name: 'Cloudflare', ip: '1.1.1.1', url: n => `https://cloudflare-dns.com/dns-query?name=${n}&type=A` },
+  { name: 'Google', ip: '8.8.8.8', url: n => `https://dns.google/resolve?name=${n}&type=A` },
+  { name: 'Quad9', ip: '9.9.9.9', url: n => `https://dns.quad9.net:5053/dns-query?name=${n}&type=A` },
+  { name: 'AdGuard', ip: '94.140.14.14', url: n => `https://dns.adguard-dns.com/resolve?name=${n}&type=A` },
+  { name: 'NextDNS', ip: '45.90.28.0', url: n => `https://dns.nextdns.io/dns-query?name=${n}&type=A` },
+  { name: 'Alibaba', ip: '223.5.5.5', url: n => `https://dns.alidns.com/resolve?name=${n}&type=1` },
+  { name: 'Control D', ip: '76.76.2.0', url: n => `https://freedns.controld.com/p0?name=${n}&type=A` }
+];
+const DOMAINS = ['google.com', 'youtube.com', 'playstation.com', 'callofduty.com', 'whatsapp.net', 'apple.com', 'snapchat.com', 'tiktok.com'];
+
+export async function dnsTest(p) {
+  const q = async (name) => {
+    const t0 = performance.now();
+    try {
+      const r = await fetch(p.url(name), { headers: { accept: 'application/dns-json' }, cache: 'no-store' });
+      if (!r.ok) return null; await r.text(); return performance.now() - t0;
+    } catch { return null; }
+  };
+  if ((await q('example.com')) == null) return { ...p, ms: null };   // تسخين + تحقق
+  const xs = [];
+  for (const d of DOMAINS) { const v = await q(d); if (v != null) xs.push(v); }
+  return { ...p, ms: median(xs) };
+}
+
+// مناطق AWS القريبة من الخليج + أشهر مناطق سيرفرات الألعاب
+export const REGIONS = [
+  { id: 'me-south-1', name: 'البحرين', lat: 26.07, lng: 50.56 },
+  { id: 'me-central-1', name: 'الإمارات', lat: 24.45, lng: 54.38 },
+  { id: 'ap-south-1', name: 'مومباي', lat: 19.07, lng: 72.88 },
+  { id: 'eu-central-1', name: 'فرانكفورت', lat: 50.11, lng: 8.68 },
+  { id: 'eu-south-1', name: 'ميلان', lat: 45.46, lng: 9.19 },
+  { id: 'eu-west-2', name: 'لندن', lat: 51.51, lng: -0.13 },
+  { id: 'eu-west-1', name: 'أيرلندا', lat: 53.35, lng: -6.26 },
+  { id: 'eu-north-1', name: 'ستوكهولم', lat: 59.33, lng: 18.06 },
+  { id: 'af-south-1', name: 'كيب تاون', lat: -33.92, lng: 18.42 },
+  { id: 'ap-southeast-1', name: 'سنغافورة', lat: 1.35, lng: 103.82 },
+  { id: 'us-east-1', name: 'فرجينيا', lat: 38.9, lng: -77.4 }
+];
+
+export async function regionPing(id, n = 4) {
+  await awsPing(id); // تسخين: أول طلب فيه مصافحة TLS
+  const xs = [];
+  for (let i = 0; i < n; i++) { const v = await awsPing(id); if (v != null) xs.push(v); }
+  return xs.length ? Math.min(...xs) : null;
+}

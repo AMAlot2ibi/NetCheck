@@ -1,0 +1,44 @@
+// قسم الراوتر: يشتغل عن طريق إضافة بِنقة (المتصفح يمنع المواقع من الوصول لصفحة الراوتر مباشرة)
+import { EXTENSION_ID } from './config.js';
+
+export const ext = {
+  available: false,
+  async call(cmd, args = {}) {
+    if (!EXTENSION_ID || !window.chrome?.runtime?.sendMessage) throw new Error('NO_EXT');
+    return new Promise((resolve, reject) => {
+      try {
+        chrome.runtime.sendMessage(EXTENSION_ID, { cmd, args }, (res) => {
+          if (chrome.runtime.lastError) return reject(new Error('NO_EXT'));
+          res?.error ? reject(Object.assign(new Error(res.error), { code: res.code })) : resolve(res?.data);
+        });
+      } catch { reject(new Error('NO_EXT')); }
+    });
+  }
+};
+
+export async function detectExtension() {
+  try { const v = await ext.call('hello'); ext.available = true; return v; } catch { ext.available = false; return null; }
+}
+
+export async function initRouter() {
+  const root = document.getElementById('routerRoot');
+  const info = await detectExtension();
+  if (!info) {
+    root.innerHTML = `
+      <div class="card">
+        <h2 style="margin:0;font-weight:300;font-size:28px">ثبّت إضافة بِنقة مرة وحدة</h2>
+        <p class="muted" style="margin:0">المتصفحات تمنع أي موقع من الدخول على صفحة الراوتر في بيتك، وهذي حماية للمستخدم.
+        الإضافة تشتغل كجسر آمن: ما تتصل إلا براوترك، وما ترسل باسوردك لأي مكان.</p>
+        <ol class="muted" style="margin:0;padding-inline-start:20px;line-height:2">
+          <li>حمّل ملف الإضافة وفكّ الضغط.</li>
+          <li>افتح <code dir="ltr">chrome://extensions</code> أو <code dir="ltr">edge://extensions</code> وفعّل "وضع المطوّر".</li>
+          <li>اضغط "تحميل غير مضغوط" واختر المجلد، ثم حدّث هالصفحة.</li>
+        </ol>
+        <div class="actions"><a class="btn primary" id="extDl" href="#" aria-disabled="true">الإضافة قيد التجهيز</a></div>
+        <p class="muted small" style="margin:0">تشتغل على كروم وإيدج في الكمبيوتر. في الجوال استخدم تطبيق بِنقة للآيفون.</p>
+      </div>`;
+    return;
+  }
+  const { mountRouterTools } = await import('./router-tools.js');
+  mountRouterTools(root, info);
+}

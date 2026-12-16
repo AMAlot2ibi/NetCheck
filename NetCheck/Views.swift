@@ -1602,10 +1602,10 @@ final class GaugeSmoother {
     func next(target: Double, at now: Date) -> Double {
         let dt = min(max(now.timeIntervalSince(last), 0), 0.1)
         last = now
-        // يوصل للقيمة الجديدة خلال ~0.12 ثانية بدون تأخير ملحوظ
-        let k = 1 - exp(-dt / 0.04)
+        // انتقال هادئ: يقترب من القيمة الجديدة خلال ~نص ثانية عشان الرقم ينقرا بالعين
+        let k = 1 - exp(-dt / 0.45)
         shown += (target - shown) * k
-        if abs(target - shown) < 0.01 { shown = target }
+        if abs(target - shown) < 0.05 { shown = target }
         return shown
     }
 }
@@ -1718,6 +1718,8 @@ struct PulseHero: View {
 
     private var text: String {
         guard let v = value else { return "—" }
+        // أثناء الفحص أرقام صحيحة بس، عشان الخانات العشرية ما ترجف
+        if running { return String(format: v >= 10 ? "%.0f" : "%.1f", v) }
         return String(format: v >= 100 ? "%.0f" : (v >= 10 ? "%.1f" : "%.2f"), v)
     }
 

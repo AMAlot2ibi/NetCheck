@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>بِنقة · Pingah — نبض شبكتك بلحظتها</title>
+<meta name="description" content="افحص سرعة الإنترنت والبنق والتذبذب، وقارن الـ DNS، وتحكّم بالراوتر من المتصفح.">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Alexandria:wght@200;300;400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<!-- ===== شاشة الدخول ===== -->
+<section id="auth" class="screen" aria-labelledby="authTitle" hidden>
+  <div class="auth-rings" aria-hidden="true">
+    <span class="ring r1"></span><span class="ring r2"></span><span class="ring r3"></span><span class="ring r4 core"></span>
+    <span class="orbit"><i></i></span>
+  </div>
+  <div class="auth-card">
+    <a class="brand rv" href="./" aria-label="بِنقة">
+      <img src="assets/icon.svg" alt="" width="40" height="40"><span>بِنقة</span>
+    </a>
+
+    <form id="emailForm" class="auth-step" novalidate>
+      <h1 id="authTitle" class="rv">نبض شبكتك،<br>بلحظتها.</h1>
+      <p class="muted rv">سجّل ببريدك، ونرسل لك رمز دخول من ٦ أرقام.</p>
+      <label class="field rv" for="email">
+        <span>البريد الإلكتروني</span>
+        <input id="email" name="email" type="email" inputmode="email" autocomplete="email" dir="ltr" required placeholder="you@example.com">
+      </label>
+      <p class="err" id="emailErr" role="alert" hidden></p>
+      <button class="btn primary rv" type="submit" id="sendBtn">أرسل الرمز</button>
+    </form>
+
+    <form id="codeForm" class="auth-step" novalidate hidden>
+      <h1 class="rv">دخّل الرمز</h1>
+      <p class="muted rv">أرسلنا رمز من ٦ أرقام إلى <b id="sentTo" dir="ltr"></b></p>
+      <fieldset class="otp rv" aria-label="رمز الدخول">
+        <input class="otp-d" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="الرقم ١">
+        <input class="otp-d" inputmode="numeric" maxlength="1" aria-label="الرقم ٢">
+        <input class="otp-d" inputmode="numeric" maxlength="1" aria-label="الرقم ٣">
+        <input class="otp-d" inputmode="numeric" maxlength="1" aria-label="الرقم ٤">
+        <input class="otp-d" inputmode="numeric" maxlength="1" aria-label="الرقم ٥">
+        <input class="otp-d" inputmode="numeric" maxlength="1" aria-label="الرقم ٦">
+      </fieldset>
+      <p class="err" id="codeErr" role="alert" hidden></p>
+      <button class="btn primary rv" type="submit" id="verifyBtn">دخول</button>
+      <div class="row-between rv">
+        <button class="link" type="button" id="changeEmail">غيّر البريد</button>
+        <button class="link" type="button" id="resend" disabled>إعادة الإرسال</button>
+      </div>
+    </form>
+
+    <p class="setup-note" id="setupNote" hidden>التسجيل غير مفعّل بعد: أضف مفاتيح Supabase في <code>js/config.js</code>.</p>
+  </div>
+</section>
+
+<!-- ===== التطبيق ===== -->
+<div id="app" class="screen" hidden>
+  <header class="topbar">
+    <a class="brand" href="#speed" aria-label="بِنقة — الرئيسية"><img src="assets/icon.svg" alt="" width="30" height="30"><span>بِنقة</span></a>
+    <nav class="tabs" aria-label="الأقسام">
+      <a href="#speed" data-tab="speed">السرعة</a>
+      <a href="#load" data-tab="load">تحت الضغط</a>
+      <a href="#monitor" data-tab="monitor">مراقبة البنق</a>
+      <a href="#dns" data-tab="dns">DNS</a>
+      <a href="#map" data-tab="map">مراكز البيانات</a>
+      <a href="#router" data-tab="router">الراوتر</a>
+    </nav>
+    <div class="account">
+      <span class="muted small" id="userEmail" dir="ltr"></span>
+      <button class="btn ghost small" type="button" id="logout">خروج</button>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+
+    <!-- السرعة -->
+    <section class="view" id="view-speed" data-view="speed" aria-labelledby="h-speed">
+      <div class="hero">
+        <div class="hero-text">
+          <p class="eyebrow rv"><i class="dot"></i><span id="srvLabel">Cloudflare · الأقرب لك</span></p>
+          <h1 id="h-speed" class="rv">فحص السرعة</h1>
+          <p class="muted rv lead">التنزيل والرفع والبنق والتذبذب، من متصفحك مباشرة.</p>
+          <div class="rv actions">
+            <button class="btn primary big" id="speedStart" type="button">ابدأ الفحص</button>
+            <button class="btn ghost" id="speedHistoryBtn" type="button">السجل</button>
+          </div>
+          <p class="err" id="speedErr" role="alert" hidden></p>
+        </div>
+        <div class="gauge rv" aria-live="polite">
+          <span class="ring r1"></span><span class="ring r2 br"></span><span class="ring r3 br"></span><span class="ring r4 core br"></span>
+          <svg class="arc" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="49" pathLength="100" id="speedArc"></circle></svg>
+          <span class="orbit" id="speedOrbit"><i></i></span>
+          <div class="gauge-c">
+            <div class="big-num" id="speedNum">0</div>
+            <div class="muted" id="speedPhase">ميقابت/ث تنزيل</div>
+          </div>
+        </div>
+      </div>
+      <div class="stats">
+        <article class="stat rv"><h3>التنزيل</h3><p class="v"><b id="sDown">—</b> <small>Mbps</small></p></article>
+        <article class="stat rv"><h3>الرفع</h3><p class="v"><b id="sUp">—</b> <small>Mbps</small></p></article>
+        <article class="stat rv accent"><h3>البنق</h3><p class="v"><b id="sPing">—</b> <small>ms</small></p></article>
+        <article class="stat rv"><h3>التذبذب</h3><p class="v"><b id="sJitter">—</b> <small>ms</small></p></article>
+      </div>
+      <div class="pulse-bars rv" id="speedBars" aria-hidden="true"></div>
+      <p class="muted small rv" id="speedBarsLbl">نبض البنق يظهر أثناء الفحص</p>
+      <div class="history" id="speedHistory" hidden></div>
+    </section>
+
+    <!-- تحت الضغط -->
+    <section class="view" id="view-load" data-view="load" hidden aria-labelledby="h-load">
+      <p class="eyebrow rv"><i class="dot"></i>Bufferbloat</p>
+      <h1 id="h-load" class="rv">البنق تحت الضغط</h1>
+      <p class="muted rv lead">نقيس البنق وخطك فاضي، وبعدين وهو يحمّل ويرفع بأقصى سرعة. الفرق يوضّح هل اللعب يتأثر لما أحد يحمّل.</p>
+      <div class="actions rv"><button class="btn primary big" id="loadStart" type="button">ابدأ الاختبار</button></div>
+      <div class="grade rv" id="loadGrade" hidden><span class="g" id="gLetter">A</span><div><b id="gTitle"></b><p class="muted" id="gText"></p></div></div>
+      <div class="bars3 rv">
+        <div class="bar-row"><span>بدون ضغط</span><div class="track"><i id="bIdle"></i></div><b id="vIdle">—</b></div>
+        <div class="bar-row"><span>أثناء التنزيل</span><div class="track"><i id="bDown" class="acc"></i></div><b id="vDown">—</b></div>
+        <div class="bar-row"><span>أثناء الرفع</span><div class="track"><i id="bUp" class="acc"></i></div><b id="vUp">—</b></div>
+      </div>
+      <p class="muted small rv" id="loadStatus"></p>
+    </section>
+
+    <!-- مراقبة البنق -->
+    <section class="view" id="view-monitor" data-view="monitor" hidden aria-labelledby="h-mon">
+      <p class="eyebrow rv"><i class="dot"></i>مراقبة مستمرة</p>
+      <h1 id="h-mon" class="rv">مراقبة البنق</h1>
+      <p class="muted rv lead">خلّها شغالة وأنت تلعب. نسجّل كل قراءة ونوضّح القفزات.</p>
+      <div class="actions rv">
+        <label class="select"><span class="sr">الهدف</span>
+          <select id="monTarget">
+            <option value="cf">Cloudflare (الأقرب)</option>
+            <option value="me-south-1">AWS البحرين</option>
+            <option value="me-central-1">AWS الإمارات</option>
+            <option value="eu-central-1">AWS فرانكفورت</option>
+          </select>
+        </label>
+        <button class="btn primary" id="monStart" type="button">ابدأ</button>
+      </div>
+      <div class="stats rv">
+        <article class="stat"><h3>الحالي</h3><p class="v"><b id="mNow">—</b> <small>ms</small></p></article>
+        <article class="stat"><h3>المتوسط</h3><p class="v"><b id="mAvg">—</b> <small>ms</small></p></article>
+        <article class="stat"><h3>أعلى قفزة</h3><p class="v"><b id="mMax">—</b> <small>ms</small></p></article>
+        <article class="stat"><h3>ضياع</h3><p class="v"><b id="mLoss">—</b> <small>%</small></p></article>
+      </div>
+      <canvas id="monChart" class="chart rv" height="220" role="img" aria-label="رسم البنق عبر الوقت"></canvas>
+    </section>
+
+    <!-- DNS -->
+    <section class="view" id="view-dns" data-view="dns" hidden aria-labelledby="h-dns">
+      <p class="eyebrow rv"><i class="dot"></i>DNS عبر HTTPS</p>
+      <h1 id="h-dns" class="rv">أسرع DNS لخطك</h1>
+      <p class="muted rv lead">نقيس زمن الاستعلام لكل مزوّد من شبكتك أنت، والأسرع يطلع فوق.</p>
+      <div class="actions rv"><button class="btn primary big" id="dnsStart" type="button">قارن الآن</button></div>
+      <ol class="dns-list rv" id="dnsList"></ol>
+      <p class="muted small rv">المتصفح يقدر يختبر المزوّدين اللي يدعمون DNS عبر HTTPS بس. أما الـ IP المخصص فتختبره الإضافة أو التطبيق.</p>
+    </section>
+
+    <!-- مراكز البيانات -->
+    <section class="view" id="view-map" data-view="map" hidden aria-labelledby="h-map">
+      <p class="eyebrow rv"><i class="dot"></i>سيرفرات الألعاب</p>
+      <h1 id="h-map" class="rv">مراكز البيانات القريبة</h1>
+      <p class="muted rv lead">بنق تقريبي من شبكتك لأشهر مناطق السيرفرات.</p>
+      <div class="actions rv"><button class="btn primary" id="mapStart" type="button">قِس البنق</button></div>
+      <div class="map-wrap rv"><div id="dcMap" class="map" role="region" aria-label="خريطة مراكز البيانات"></div><ol class="dc-list" id="dcList"></ol></div>
+    </section>
+
+    <!-- الراوتر -->
+    <section class="view" id="view-router" data-view="router" hidden aria-labelledby="h-router">
+      <p class="eyebrow rv"><i class="dot"></i>يحتاج إضافة بِنقة</p>
+      <h1 id="h-router" class="rv">الراوتر والبلايستيشن</h1>
+      <div id="routerRoot" class="rv"></div>
+    </section>
+  </main>
+</div>
+
+
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
