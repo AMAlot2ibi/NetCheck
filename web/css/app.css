@@ -106,6 +106,10 @@ main{max-width:1200px;margin:0 auto;padding:var(--s5) 24px 96px;outline:none;ove
 .history th,.history td{padding:12px 16px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
 .history th{color:var(--muted);font-weight:400}
 
+.srv{display:flex;flex-direction:column;gap:10px}
+.srv .chip{min-height:40px}
+#srvList .chip small{color:var(--muted);font-size:12px;direction:ltr}
+
 /* تحت الضغط */
 .grade{display:flex;gap:var(--s3);align-items:center;border:1px solid var(--line);border-radius:var(--r);padding:var(--s3)}
 .grade .g{font-size:72px;font-weight:200;line-height:1;color:var(--acc);min-width:80px;text-align:center}

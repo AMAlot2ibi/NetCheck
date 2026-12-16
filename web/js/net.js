@@ -21,6 +21,28 @@ async function timedFetch(url, opts = {}, timeout = 2500) {
 }
 
 export const cfPing = () => timedFetch(`${CF}/__down?bytes=0`);
+
+/** سيرفر الفحص: Cloudflare افتراضياً، أو سيرفر Speedtest (Ookla) يختاره المستخدم */
+export const CLOUDFLARE = {
+  kind: 'cf', label: 'Cloudflare',
+  ping: () => cfPing(),
+  down: (r) => `${CF}/__down?bytes=50000000&r=${r}`,
+  up: () => `${CF}/__up`
+};
+export function ooklaServer(s) {
+  const base = `https://${s.host}`;
+  return {
+    kind: 'ookla', label: `${s.sponsor} · ${s.name}`, host: s.host, sponsor: s.sponsor, name: s.name,
+    ping: () => timedFetch(`${base}/hello`, { mode: 'no-cors' }),
+    down: (r) => `${base}/download?size=25000000&nocache=${r}`,
+    up: (r) => `${base}/upload?nocache=${r}`
+  };
+}
+
+/** قائمة سيرفرات Speedtest في مدينة (عن طريق دالة الموقع /api/servers) */
+export async function speedtestServers(city) {
+  try { const r = await fetch(`api/servers?city=${encodeURIComponent(city)}`, { cache: 'no-store' }); if (!r.ok) return []; return await r.json(); } catch { return []; }
+}
 export const awsPing = (region) => timedFetch(`https://dynamodb.${region}.amazonaws.com/ping`, { mode: 'no-cors' });
 
 export async function cfMeta() {
@@ -42,15 +64,17 @@ function meter(onLive) {
   let warmBytes = null, warmT = null;
   return {
     add(n) { bytes += n; const now = performance.now(); if (warmBytes == null && now - t0 > 1500) { warmBytes = bytes; warmT = now; } },
+    get bytes() { return bytes; },
     stop() {
       clearInterval(iv); const now = performance.now();
+      if (bytes === 0) return null;
       if (warmBytes == null) return (bytes * 8) / ((now - t0) / 1000) / 1e6;
       return ((bytes - warmBytes) * 8) / ((now - warmT) / 1000) / 1e6;
     }
   };
 }
 
-export async function download({ seconds = 10, streams = 4, onLive, signal } = {}) {
+export async function download({ seconds = 10, streams = 4, onLive, signal, server = CLOUDFLARE } = {}) {
   const m = meter(onLive); const end = performance.now() + seconds * 1000;
   const worker = async () => {
     while (performance.now() < end && !signal?.aborted) {
@@ -58,26 +82,27 @@ export async function download({ seconds = 10, streams = 4, onLive, signal } = {
       signal?.addEventListener('abort', stop, { once: true });
       const killer = setTimeout(stop, Math.max(0, end - performance.now()));
       try {
-        const res = await fetch(`${CF}/__down?bytes=50000000&r=${Math.random()}`, { cache: 'no-store', signal: ctl.signal });
+        const res = await fetch(server.down(Math.random().toString(36).slice(2)), { cache: 'no-store', signal: ctl.signal });
+        if (!res.ok || !res.body) throw new Error('bad');
         const reader = res.body.getReader();
         for (;;) { const { done, value } = await reader.read(); if (done) break; m.add(value.byteLength); }
-      } catch { /* انتهى الوقت أو انقطع */ } finally { clearTimeout(killer); }
+      } catch { if (!ctl.signal.aborted) await sleep(250); /* السيرفر رفض أو انقطع */ } finally { clearTimeout(killer); }
     }
   };
   await Promise.all(Array.from({ length: streams }, worker));
   return m.stop();
 }
 
-export async function upload({ seconds = 8, streams = 3, onLive, signal } = {}) {
+export async function upload({ seconds = 8, streams = 3, onLive, signal, server = CLOUDFLARE } = {}) {
   const m = meter(onLive); const end = performance.now() + seconds * 1000;
   const blob = new Blob([new Uint8Array(4 * 1024 * 1024)]);
   const worker = () => new Promise((resolve) => {
     const loop = () => {
       if (performance.now() >= end || signal?.aborted) return resolve();
       const xhr = new XMLHttpRequest(); let sent = 0;
-      xhr.open('POST', `${CF}/__up`);
+      xhr.open('POST', server.up(Math.random().toString(36).slice(2)));
       xhr.upload.onprogress = (e) => { m.add(e.loaded - sent); sent = e.loaded; };
-      xhr.onloadend = loop;
+      xhr.onloadend = () => (sent === 0 ? setTimeout(loop, 250) : loop());
       const killer = setTimeout(() => xhr.abort(), Math.max(0, end - performance.now()));
       xhr.addEventListener('loadend', () => clearTimeout(killer));
       signal?.addEventListener('abort', () => xhr.abort(), { once: true });

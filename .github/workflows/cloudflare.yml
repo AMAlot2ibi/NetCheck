@@ -3,7 +3,7 @@ name: Deploy to Cloudflare
 on:
   push:
     branches: [main]
-    paths: ['web/**', 'docs/**', 'extension/**', 'build-site.sh', 'wrangler.jsonc', '.github/workflows/cloudflare.yml']
+    paths: ['web/**', 'functions/**', 'docs/**', 'extension/**', 'build-site.sh', 'wrangler.jsonc', '.github/workflows/cloudflare.yml']
   workflow_dispatch:
 
 concurrency:

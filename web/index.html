@@ -91,6 +91,15 @@
             <button class="btn primary big" id="speedStart" type="button">ابدأ الفحص</button>
             <button class="btn ghost" id="speedHistoryBtn" type="button">السجل</button>
           </div>
+          <div class="srv rv" id="srvPick">
+            <div class="chips" role="group" aria-label="مدينة السيرفر">
+              <button type="button" class="chip" data-city="auto" aria-pressed="true">تلقائي</button>
+              <button type="button" class="chip" data-city="riyadh" aria-pressed="false">الرياض</button>
+              <button type="button" class="chip" data-city="dammam" aria-pressed="false">الشرقية</button>
+              <button type="button" class="chip" data-city="jeddah" aria-pressed="false">جدة</button>
+            </div>
+            <div class="chips" id="srvList" aria-label="سيرفرات المدينة"></div>
+          </div>
           <p class="err" id="speedErr" role="alert" hidden></p>
         </div>
         <div class="gauge-col rv">
@@ -115,6 +124,7 @@
       </div>
       <div class="pulse-bars rv" id="speedBars" aria-hidden="true"></div>
       <p class="muted small rv" id="speedBarsLbl">نبض البنق يظهر أثناء الفحص</p>
+      <p class="muted small rv" id="srvCredit">القياس عبر شبكة Cloudflare</p>
       <div class="history" id="speedHistory" hidden></div>
     </section>
 
