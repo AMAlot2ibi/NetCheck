@@ -15,8 +15,13 @@ export function initSpeed() {
   bars.innerHTML = '<i></i>'.repeat(N);
   let running = false, ctl = null, pings = [];
 
+  // مراكز Cloudflare (رمز المطار): الاسم يوضح أي مدينة يقيس منها الفحص
+  const COLO = { RUH: 'الرياض', JED: 'جدة', DMM: 'الدمام', BAH: 'البحرين', DXB: 'دبي', FJR: 'الفجيرة', KWI: 'الكويت', DOH: 'الدوحة', MCT: 'مسقط', AMM: 'عمّان', CAI: 'القاهرة', FRA: 'فرانكفورت', MRS: 'مرسيليا', LHR: 'لندن' };
+  const ISP = (o) => (/saudi telecom|stc/i.test(o) ? 'STC' : /etihad etisalat|mobily/i.test(o) ? 'موبايلي' : /zain/i.test(o) ? 'زين' : o);
   cfMeta().then(m => {
-    if (m && m.colo) $('srvLabel').textContent = `Cloudflare · ${m.city || m.colo}${m.asOrganization ? ' · ' + m.asOrganization : ''}`;
+    if (!m || !m.colo) return;
+    const city = COLO[m.colo] || m.colo;
+    $('srvLabel').textContent = `سيرفر Cloudflare · ${city}${m.asOrganization ? ' · شبكتك: ' + ISP(m.asOrganization) : ''}`;
   });
 
   // القوس يتبع الرقم المعروض (الهادئ) مو القراءة الخام
