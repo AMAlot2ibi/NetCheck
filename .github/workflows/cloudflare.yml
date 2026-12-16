@@ -15,14 +15,23 @@ jobs:
     runs-on: ubuntu-latest
     env:
       HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c2250e238b9036b77840b44d38463032
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Build site
         run: bash build-site.sh
-      - name: Deploy with Wrangler
+      # الرابط القصير: pingah.pages.dev
+      - name: Deploy to Pages
         if: ${{ env.HAS_TOKEN == 'true' }}
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          wranglerVersion: '4'
-          command: deploy
+        run: |
+          npx --yes wrangler@4 pages project create pingah --production-branch main 2>&1 | tail -5 || true
+          npx --yes wrangler@4 pages deploy _site --project-name pingah --branch main --commit-dirty=true
+      # النسخة القديمة على workers.dev تبقى شغالة
+      - name: Deploy to Workers
+        if: ${{ env.HAS_TOKEN == 'true' }}
+        continue-on-error: true
+        run: npx --yes wrangler@4 deploy
