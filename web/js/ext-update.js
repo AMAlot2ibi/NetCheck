@@ -20,7 +20,7 @@ export function initExtUpdate() {
   const check = async () => {
     const st = await extStatus();
     el.hidden = !st.outdated;
-    if (st.outdated) el.querySelector('small').textContent = `${st.current} ← ${st.latest}`;
+    if (st.outdated) el.querySelector('small').textContent = `${st.current} → ${st.latest}`;
     window.__pingahExt = st; document.dispatchEvent(new CustomEvent('pingah:ext', { detail: st }));
   };
   check();

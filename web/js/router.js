@@ -45,7 +45,7 @@ export async function initRouter() {
     upd.hidden = !st.outdated;
     if (st.outdated) upd.innerHTML = `
       <div class="card" style="border-color:rgba(var(--acc-rgb),.45);margin-bottom:var(--s3)">
-        <h2 style="margin:0;font-weight:300;font-size:24px">فيه تحديث للإضافة <span class="muted small" dir="ltr">${st.current} ← ${st.latest}</span></h2>
+        <h2 style="margin:0;font-weight:300;font-size:24px">فيه تحديث للإضافة <span class="muted small" dir="ltr">${st.current} → ${st.latest}</span></h2>
         <ol class="muted" style="margin:0;padding-inline-start:20px;line-height:2">
           <li>حمّل النسخة الجديدة وفكّ الضغط <b>فوق نفس مجلد الإضافة القديم</b> (استبدل الملفات).</li>
           <li>افتح <code dir="ltr">chrome://extensions</code> أو <code dir="ltr">edge://extensions</code> واضغط زر التحديث ↻ على بطاقة بِنقة.</li>
