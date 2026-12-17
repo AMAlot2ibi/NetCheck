@@ -40,7 +40,7 @@ const mhzTxt = (f) => (f == null ? '' : `${f.toLocaleString('en-US', { maximumFr
 const secCells = (raw) => String(raw || '').split(';').map(p => p.split(',').map(x => x.trim())).filter(f => f.length >= 4 && f[0])
   .map(f => ({ arfcn: f[0], band: f[1] || '', bw: f[2] || '', pci: f[3] || '', rsrp: f[4], rsrq: f[5], rssi: f[6], sinr: f[7] }));
 
-export function mountSignal(card, { xget, obj }) {
+export function mountSignal(card, { xget, obj, onData }) {
   let signal = {}, extra = {}, plmn = {}, status = {}, report = '';
   const val = (keys) => { for (const k of keys) { const v = signal[k] ?? extra[k.toLowerCase()]; if (v != null && v !== '') return v; } return null; };
 
@@ -178,6 +178,7 @@ export function mountSignal(card, { xget, obj }) {
       signal = obj((await xget('/api/device/signal')).querySelector('response'));
       if (n % 3 === 0) await probe();
       render(); $('sgLive').textContent = 'تتحدث كل ثانيتين';
+      onData?.(signal, extra);
     } catch (e) {
       $('sgLive').textContent = e.code === '100003' ? 'انتهت الجلسة. سجّل دخول من جديد.' : `ما قدرنا نقرأ الإشارة (${h(e.code || e.message || '')})`;
       if (e.code === '100003') { stopped = true; return; }

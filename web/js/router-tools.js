@@ -3,6 +3,7 @@ import { ext } from './router.js';
 import { pref } from './store.js';
 import { SmoothNumber, reveal } from './motion.js';
 import { mountSignal } from './router-signal.js';
+import { mountBands } from './router-bands.js';
 
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const parse = (t) => new DOMParser().parseFromString(t, 'text/xml');
@@ -45,7 +46,9 @@ const DNS_PRESETS = [['Cloudflare', '1.1.1.1', '1.0.0.1'], ['Google', '8.8.8.8',
 export async function mountRouterTools(root) {
   root.innerHTML = `
     <div class="card" id="rConn">
-      <div class="row-between" style="align-items:center"><h2 style="margin:0;font-weight:300;font-size:26px">الاتصال بالراوتر</h2><span class="muted small" id="rState">غير متصل</span></div>
+      <div class="row-between" style="align-items:center;flex-wrap:wrap;gap:10px"><h2 style="margin:0;font-weight:300;font-size:26px">الاتصال بالراوتر</h2>
+        <div class="conn-state"><span class="muted small" id="rState">غير متصل</span><button class="btn ghost small" id="rReboot" type="button" hidden>إعادة تشغيل الراوتر</button></div></div>
+      <p class="small" id="rebootMsg" role="status" style="margin:0"></p>
       <div class="chips" id="rFound"><span class="muted small">نبحث عن راوترك...</span></div>
       <div class="grid2">
         <label class="field">عنوان الراوتر<input class="input" id="rIP" dir="ltr" value="${h(ip)}" inputmode="decimal"></label>
@@ -63,12 +66,24 @@ export async function mountRouterTools(root) {
   ext.call('detect').then(list => {
     const box = $('rFound');
     if (!list?.length) { box.innerHTML = '<span class="muted small">ما لقينا راوتر تلقائياً. اكتب العنوان.</span>'; return; }
+    const mine = list.find(r => r.ip === ip) || list[0]; routerName = mine?.name || '';
+    if ($('rState').style.color) $('rState').innerHTML = `متصل · ${routerName ? h(routerName) + ' · ' : ''}<span dir="ltr">${h(ip)}</span>`;
     box.innerHTML = list.map(r => `<button type="button" class="chip" data-ip="${h(r.ip)}" aria-pressed="${r.ip === ip}">${h(r.name)} <span class="muted" dir="ltr">${h(r.ip)}</span></button>`).join('');
     box.querySelectorAll('.chip').forEach(b => b.onclick = () => { $('rIP').value = b.dataset.ip; box.querySelectorAll('.chip').forEach(x => x.setAttribute('aria-pressed', x === b)); });
     if (!list.some(r => r.ip === ip) && list[0]?.hilink) $('rIP').value = list[0].ip;
   }).catch(() => {});
 
-  const connected = async () => { $('rState').textContent = `متصل · ${ip}`; $('rState').style.color = 'var(--good)'; await mountTools($('rTools')); };
+  let routerName = '';
+  const connected = async () => {
+    $('rState').innerHTML = `متصل · ${routerName ? h(routerName) + ' · ' : ''}<span dir="ltr">${h(ip)}</span>`; $('rState').style.color = 'var(--good)';
+    $('rReboot').hidden = false;
+    await mountTools($('rTools'));
+  };
+  $('rReboot').onclick = async () => {
+    if (!confirm('أكيد تبي تعيد تشغيل الراوتر؟ النت بينقطع حوالي دقيقتين.')) return;
+    try { const t = await xpost('/api/device/control', '<?xml version="1.0" encoding="UTF-8"?><request><Control>1</Control></request>'); say($('rebootMsg'), isOK(t) ? 'الراوتر يعيد التشغيل الحين. ارجع بعد دقيقتين وسجّل دخول.' : 'ما تم.', isOK(t)); }
+    catch (e) { say($('rebootMsg'), errText(e), false); }
+  };
 
   // دخول تلقائي بالباسورد المحفوظ
   if (await ext.call('hasSaved', { ip }).catch(() => false)) {
@@ -95,28 +110,29 @@ async function mountTools(box) {
   box.hidden = false;
   box.innerHTML = `
     <section class="card rv sig-card" id="cSig" style="margin-top:16px"></section>
+    <section class="card rv sig-card" id="cBands" style="margin-top:16px"></section>
     <div class="grid2" style="margin-top:16px">
-      <section class="card rv" id="cMode"><h2 class="ct">الشبكة والنطاقات</h2><div id="modeBody" class="muted small">نقرأ...</div><p class="small" id="modeMsg" role="status"></p></section>
+      <section class="card rv" id="cMode"><h2 class="ct">وضع الشبكة</h2><div id="modeBody" class="muted small">نقرأ...</div><p class="small" id="modeMsg" role="status"></p></section>
       <section class="card rv" id="cPorts"><h2 class="ct">البورتات والبلايستيشن</h2><div id="portBody"></div><p class="small" id="portMsg" role="status"></p></section>
       <section class="card rv" id="cDNS"><h2 class="ct">DNS الراوتر</h2><div id="dnsBody"></div><p class="small" id="dnsMsg" role="status"></p></section>
       <section class="card rv" id="cDev"><h2 class="ct">الأجهزة و IP ثابت</h2><div id="devBody" class="muted small">نقرأ...</div><p class="small" id="devMsg" role="status"></p></section>
       <section class="card rv" id="cWifi"><h2 class="ct">الواي فاي</h2><div id="wifiBody" class="muted small">نقرأ...</div><p class="small" id="wifiMsg" role="status"></p></section>
     </div>
-    <div class="actions" style="margin-top:16px"><button class="btn ghost" id="rReboot" type="button">إعادة تشغيل الراوتر</button><span class="small muted" id="rebootMsg"></span></div>
     <style>.ct{margin:0;font-weight:300;font-size:24px}</style>`;
   reveal(box);
   const q = (id) => box.querySelector('#' + id);
-  mountSignal(q('cSig'), { xget, obj }); modes(q); ports(q); dns(q); devices(q); wifi(q);
-  q('rReboot').onclick = async () => {
-    if (!confirm('أكيد تبي تعيد تشغيل الراوتر؟ النت بينقطع حوالي دقيقتين.')) return;
-    try { const t = await xpost('/api/device/control', '<?xml version="1.0" encoding="UTF-8"?><request><Control>1</Control></request>'); say(q('rebootMsg'), isOK(t) ? 'الراوتر يعيد التشغيل الحين.' : 'ما تم.', isOK(t)); }
-    catch (e) { say(q('rebootMsg'), errText(e), false); }
-  };
+  // الإشارة تغذي «دمج الترددات» بنفس القراءات (بدون طلبات زيادة على الراوتر)
+  const subs = []; mountSignal(q('cSig'), { xget, obj, onData: (s, x) => subs.forEach(f => f(s, x)) });
+  mountBands(q('cBands'), { xget, xpost, isOK, onSignal: (f) => subs.push(f) });
+  // لو الراوتر ما يدعم قفل الترددات نعرض نطاقات الشبكة (الطريقة العامة) في بطاقة الشبكة
+  let bandsFallback = false; q('cBands').addEventListener('bands:unsupported', () => { bandsFallback = true; modes(q, true); });
+  modes(q, false); ports(q); dns(q); devices(q); wifi(q);
 }
 
 /* ---------- وضع الشبكة والنطاقات ---------- */
-async function modes(q) {
+async function modes(q, showBands = false) {
   const body = q('modeBody'), msg = q('modeMsg');
+  if (showBands) body.dataset.bands = '1'; // النطاقات هنا بس لو الراوتر ما يدعم «دمج الترددات»
   const bits = (hex) => { const out = []; try { let m = BigInt('0x' + (hex || '0')); for (let b = 0; b < 64; b++) if (m & (1n << BigInt(b))) out.push(b + 1); } catch {} return out; };
   const mask = (bands) => bands.reduce((m, b) => m | (1n << BigInt(b - 1)), 0n).toString(16).toUpperCase();
   const load = async () => {
@@ -145,19 +161,21 @@ async function modes(q) {
       body.className = '';
       body.innerHTML = `
         <div><h3 style="margin-bottom:8px">الوضع</h3><div class="chips">${modesAvail.map(m => `<button type="button" class="chip" data-mode="${m}" aria-pressed="${nm.NetworkMode === m}">${MODES[m]}</button>`).join('')}</div></div>
-        <div><h3 style="margin:12px 0 8px">نطاقات 4G <span class="small">(${lteSel.length ? 'مثبّتة' : 'الكل'})</span></h3><div class="chips" id="lteC">${lteOpts.map(b => `<button type="button" class="chip" data-b="${b}" aria-pressed="${lteSel.includes(b)}">B${b}</button>`).join('')}</div></div>
+        ${body.dataset.bands ? `<div><h3 style="margin:12px 0 8px">نطاقات 4G <span class="small">(${lteSel.length ? 'مثبّتة' : 'الكل'})</span></h3><div class="chips" id="lteC">${lteOpts.map(b => `<button type="button" class="chip" data-b="${b}" aria-pressed="${lteSel.includes(b)}">B${b}</button>`).join('')}</div></div>
         <div class="actions"><button class="btn primary small" id="lteApply" type="button">ثبّت المختار</button><button class="btn ghost small" id="lteAll" type="button">الكل</button></div>
         ${nrKey ? `<div><h3 style="margin:12px 0 8px">نطاقات 5G <span class="small">(${nrSel.length ? 'مثبّتة' : 'الكل'})</span></h3><div class="chips" id="nrC">${nrOpts.map(b => `<button type="button" class="chip" data-b="${b}" aria-pressed="${nrSel.includes(b)}">n${b}</button>`).join('')}</div></div>
-        <div class="actions"><button class="btn primary small" id="nrApply" type="button">ثبّت المختار</button><button class="btn ghost small" id="nrAll" type="button">الكل</button></div>` : ''}`;
+        <div class="actions"><button class="btn primary small" id="nrApply" type="button">ثبّت المختار</button><button class="btn ghost small" id="nrAll" type="button">الكل</button></div>` : ''}` : ''}`;
       body.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => run(xupdate('/api/net/net-mode', { NetworkMode: b.dataset.mode }), 'تغيّر الوضع. ممكن ينقطع النت ثواني.'));
       body.querySelectorAll('#lteC .chip, #nrC .chip').forEach(b => b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'));
       const picked = (id) => [...body.querySelectorAll(`#${id} .chip[aria-pressed="true"]`)].map(b => +b.dataset.b);
+      if (body.dataset.bands) {
       body.querySelector('#lteApply').onclick = () => { const p = picked('lteC'); run(xupdate('/api/net/net-mode', { LTEBand: p.length ? mask(p) : ALL_MASK }), 'ثبّتنا نطاقات 4G. إذا انقطع النت اضغط "الكل".'); };
       body.querySelector('#lteAll').onclick = () => run(xupdate('/api/net/net-mode', { LTEBand: ALL_MASK }), 'رجعت كل نطاقات 4G.');
       if (nrKey) {
         const nrVal = (p) => !p.length ? (nrIsList ? nrOpts.map(b => (nrRaw.toLowerCase().startsWith('n') ? 'n' : '') + b).join(',') : ALL_MASK) : nrIsList ? p.map(b => (nrRaw.toLowerCase().startsWith('n') ? 'n' : '') + b).join(',') : mask(p);
         body.querySelector('#nrApply').onclick = () => run(xupdate('/api/net/net-mode', { [nrKey]: nrVal(picked('nrC')) }), 'ثبّتنا نطاقات 5G. إذا انقطع النت اضغط "الكل".');
         body.querySelector('#nrAll').onclick = () => run(xupdate('/api/net/net-mode', { [nrKey]: nrVal([]) }), 'رجعت كل نطاقات 5G.');
+      }
       }
     } catch (e) { body.textContent = errText(e); }
   };
