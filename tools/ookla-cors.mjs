@@ -1,11 +1,22 @@
 const ORIGIN = 'https://pingah.pages.dev';
-const seen = new Set();
-for (const term of ['Riyadh', 'Dammam', 'Khobar', 'Dhahran', 'Jeddah', 'Makkah', 'Madinah', 'Saudi']) {
-  const r = await fetch(`https://www.speedtest.net/api/js/servers?engine=js&https_functional=true&limit=50&search=${term}`, { headers: { 'User-Agent': 'Mozilla/5.0', Referer: 'https://www.speedtest.net/' } });
-  for (const d of await r.json()) {
-    if (String(d.cc).toUpperCase() !== 'SA' || seen.has(d.host)) continue; seen.add(d.host);
-    let acao = 'ERR';
-    try { const x = await fetch(`https://${d.host}/hello`, { headers: { Origin: ORIGIN }, signal: AbortSignal.timeout(6000) }); acao = x.headers.get('access-control-allow-origin'); } catch (e) { acao = 'ERR ' + (e.cause?.code || e.name); }
-    console.log(`${acao === ORIGIN || acao === '*' ? 'OK ' : 'NO '} ${d.name.padEnd(10)} ${d.sponsor.padEnd(32)} ${d.host}  [${acao}]`);
-  }
+const hosts = [
+ ['Riyadh','Mobily Sulimaniyah','sulm.myspeed.net.sa.prod.hosts.ooklaserver.net:8080'],
+ ['Riyadh','Zain','speedtest-riyadhnew.sa.zain.com.prod.hosts.ooklaserver.net:8080'],
+ ['Riyadh','GO','speedtest.go.com.sa.prod.hosts.ooklaserver.net:8080'],
+ ['Riyadh','STC','speedtest.saudi.net.sa:8080'],
+ ['Riyadh','Mobily','ryd.myspeed.net.sa.prod.hosts.ooklaserver.net:8080'],
+ ['Dammam','Mobily','dam.myspeed.net.sa.prod.hosts.ooklaserver.net:8080'],
+ ['Dammam','Zain','speedtest-dammamnew.sa.zain.com.prod.hosts.ooklaserver.net:8080'],
+ ['Dammam','STC','dam-speedtest.saudi.net.sa:8080'],
+ ['Khobar','STC','khobar-speedtest.saudi.net.sa:8080'],
+ ['Khobar','Mobily','khobar.myspeed.net.sa.prod.hosts.ooklaserver.net:8080'],
+ ['Dhahran','Mobily','dah.myspeed.net.sa.prod.hosts.ooklaserver.net:8080'],
+ ['Jeddah','Zain','speedtest-jeddahnew.sa.zain.com.prod.hosts.ooklaserver.net:8080'],
+ ['Jeddah','Mobily','jed.myspeed.net.sa.prod.hosts.ooklaserver.net:8080'],
+ ['Jeddah','STC','jed-speedtest.saudi.net.sa:8080'],
+];
+for (const [city, sp, host] of hosts) {
+  let acao;
+  try { const x = await fetch(`https://${host}/hello`, { headers: { Origin: ORIGIN }, signal: AbortSignal.timeout(6000) }); acao = `${x.status} ${x.headers.get('access-control-allow-origin')}`; } catch (e) { acao = 'ERR ' + (e.cause?.code || e.name); }
+  console.log(`${/pingah|\*/.test(acao) ? 'OK ' : 'NO '} ${city.padEnd(8)} ${sp.padEnd(20)} ${host} [${acao}]`);
 }
