@@ -138,9 +138,9 @@ export async function upload({ seconds = 8, streams = 3, onLive, signal, server 
 }
 
 /** حمل في الخلفية (لاختبار البنق تحت الضغط) */
-export function backgroundLoad(kind, seconds) {
+export function backgroundLoad(kind, seconds, server = CLOUDFLARE) {
   const ctl = new AbortController();
-  const p = (kind === 'down' ? download : upload)({ seconds, signal: ctl.signal });
+  const p = (kind === 'down' ? download : upload)({ seconds, signal: ctl.signal, server });
   return { done: p, stop: () => ctl.abort() };
 }
 

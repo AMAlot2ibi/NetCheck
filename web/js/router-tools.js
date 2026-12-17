@@ -2,6 +2,7 @@
 import { ext } from './router.js';
 import { pref } from './store.js';
 import { SmoothNumber, reveal } from './motion.js';
+import { mountSignal } from './router-signal.js';
 
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const parse = (t) => new DOMParser().parseFromString(t, 'text/xml');
@@ -82,8 +83,8 @@ export async function mountRouterTools(root) {
     try {
       const r = await ext.call('login', { ip, user: $('rUser').value.trim() || 'admin', password: $('rPass').value, remember: $('rRemember').checked });
       $('rPass').value = '';
-      if (r.ok) { say($('rMsg'), 'تم الدخول.', true); await connected(); }
-      else say($('rMsg'), ['108006', '108007'].includes(r.code) ? 'الباسورد غلط.' : r.code === '108003' ? 'الحساب مقفول مؤقتاً من محاولات كثيرة. انتظر دقيقة.' : r.code === 'NET' ? 'ما وصلنا للراوتر. تأكد إنك متصل بشبكته والعنوان صحيح.' : `الراوتر رفض الدخول (${h(r.code)}).`, false);
+      if (r.ok) { say($('rMsg'), r.stage === 'tab' ? 'تم الدخول عن طريق صفحة الراوتر. خلّ تبويب الراوتر مفتوح بالخلفية.' : 'تم الدخول.', true); await connected(); }
+      else say($('rMsg'), ['108006', '108007', '108010'].includes(r.code) ? `الراوتر يقول الباسورد غلط (${h(r.code)}). تأكد منه، ولا تكرر كثير عشان ما ينقفل الحساب.` : r.code === '108003' ? 'الحساب مقفول مؤقتاً من محاولات كثيرة. انتظر دقيقة.' : r.code === 'NET' ? 'ما وصلنا للراوتر. تأكد إنك متصل بشبكته والعنوان صحيح.' : `الراوتر رفض الدخول (${h(r.code)}${r.direct && r.direct !== r.code ? ' / ' + h(r.direct) : ''}). أرسل لي الرمز.`, false);
     } catch (e) { say($('rMsg'), errText(e), false); }
     btn.disabled = false;
   };
@@ -93,8 +94,8 @@ export async function mountRouterTools(root) {
 async function mountTools(box) {
   box.hidden = false;
   box.innerHTML = `
+    <section class="card rv sig-card" id="cSig" style="margin-top:16px"></section>
     <div class="grid2" style="margin-top:16px">
-      <section class="card rv" id="cSig"><h2 class="ct">الإشارة</h2><dl class="kv" id="sigKV"></dl><p class="small muted" id="sigMsg"></p></section>
       <section class="card rv" id="cMode"><h2 class="ct">الشبكة والنطاقات</h2><div id="modeBody" class="muted small">نقرأ...</div><p class="small" id="modeMsg" role="status"></p></section>
       <section class="card rv" id="cPorts"><h2 class="ct">البورتات والبلايستيشن</h2><div id="portBody"></div><p class="small" id="portMsg" role="status"></p></section>
       <section class="card rv" id="cDNS"><h2 class="ct">DNS الراوتر</h2><div id="dnsBody"></div><p class="small" id="dnsMsg" role="status"></p></section>
@@ -105,38 +106,12 @@ async function mountTools(box) {
     <style>.ct{margin:0;font-weight:300;font-size:24px}</style>`;
   reveal(box);
   const q = (id) => box.querySelector('#' + id);
-  signal(q); modes(q); ports(q); dns(q); devices(q); wifi(q);
+  mountSignal(q('cSig'), { xget, obj }); modes(q); ports(q); dns(q); devices(q); wifi(q);
   q('rReboot').onclick = async () => {
     if (!confirm('أكيد تبي تعيد تشغيل الراوتر؟ النت بينقطع حوالي دقيقتين.')) return;
     try { const t = await xpost('/api/device/control', '<?xml version="1.0" encoding="UTF-8"?><request><Control>1</Control></request>'); say(q('rebootMsg'), isOK(t) ? 'الراوتر يعيد التشغيل الحين.' : 'ما تم.', isOK(t)); }
     catch (e) { say(q('rebootMsg'), errText(e), false); }
   };
-}
-
-/* ---------- الإشارة (تحديث كل ٣ ثواني بأرقام هادئة) ---------- */
-function signal(q) {
-  const kv = q('sigKV');
-  const rows = [['المشغّل', 'op'], ['الشبكة', 'net'], ['النطاق', 'band'], ['PCI', 'pci'], ['Cell ID', 'cell'], ['RSRP', 'rsrp', 'dBm'], ['RSRQ', 'rsrq', 'dB'], ['SINR', 'sinr', 'dB'], ['5G RSRP', 'nrrsrp', 'dBm'], ['5G SINR', 'nrsinr', 'dB']];
-  kv.innerHTML = rows.map(([l, k, u]) => `<dt data-k="${k}">${l}</dt><dd data-k="${k}"><span id="sv-${k}">—</span>${u ? ` <small class="muted">${u}</small>` : ''}</dd>`).join('');
-  const smooth = {}; ['rsrp', 'rsrq', 'sinr', 'nrrsrp', 'nrsinr'].forEach(k => (smooth[k] = new SmoothNumber(q('sv-' + k), { tau: 0.6, format: v => String(Math.round(v)) })));
-  const num = (v) => { const m = /-?\d+(\.\d+)?/.exec(v || ''); return m ? +m[0] : null; };
-  const NT = { '19': '4G LTE', '101': '4G+', '1011': '5G NSA', '111': '5G SA', '41': '3G' };
-  let opName = '';
-  xget('/api/net/current-plmn').then(d => { const o = obj(d.querySelector('response')); opName = o.FullName || o.ShortName || ''; }).catch(() => {});
-  const tick = async () => {
-    if (!q('sigKV')?.isConnected) return;
-    try {
-      const s = obj((await xget('/api/device/signal')).querySelector('response'));
-      let st = {}; try { st = obj((await xget('/api/monitoring/status')).querySelector('response')); } catch {}
-      const set = (k, v) => { const el = q('sv-' + k); if (el && !smooth[k]) el.textContent = v || '—'; };
-      set('op', opName); set('net', NT[st.CurrentNetworkTypeEx || st.CurrentNetworkType] || st.CurrentNetworkTypeEx || '—');
-      set('band', s.band ? `B${s.band}` : (s.nrband ? `n${s.nrband}` : '')); set('pci', s.pci); set('cell', s.cell_id);
-      for (const k of Object.keys(smooth)) { const v = num(s[k]); smooth[k].set(v ?? undefined); kv.querySelectorAll(`[data-k="${k}"]`).forEach(e => (e.hidden = v == null && k.startsWith('nr'))); }
-      say(q('sigMsg'), 'تتحدث كل ٣ ثواني.');
-    } catch (e) { say(q('sigMsg'), errText(e), false); }
-    setTimeout(tick, 3000);
-  };
-  tick();
 }
 
 /* ---------- وضع الشبكة والنطاقات ---------- */

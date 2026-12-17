@@ -1,4 +1,5 @@
 // البنق تحت الضغط + مراقبة البنق + DNS + مراكز البيانات
+import { getTestServer, serverName } from './test-server.js';
 import { cfPing, awsPing, backgroundLoad, median, sleep, DNS_PROVIDERS, dnsTest, REGIONS, regionPing, PING_LIMIT } from './net.js';
 import { SmoothNumber } from './motion.js';
 import { pref } from './store.js';
@@ -8,11 +9,11 @@ const ms = (v) => (v == null ? '—' : `${Math.round(v)} ms`);
 
 /* ---------- البنق تحت الضغط ---------- */
 export function initLoad() {
-  const btn = $('loadStart'); let busy = false;
+  const btn = $('loadStart'); let busy = false; let srv = null;
   const setBar = (id, v, max) => { $(id).style.width = v == null ? '0' : `${Math.min(100, (v / max) * 100)}%`; };
   const sample = async (secs, warm = 1200) => {
     await sleep(warm); const xs = []; const end = performance.now() + secs * 1000;
-    while (performance.now() < end) { const v = await cfPing(); if (v != null) xs.push(v); await sleep(200); }
+    while (performance.now() < end) { const v = await (srv ? srv.ping() : cfPing()); if (v != null) xs.push(v); await sleep(200); }
     return median(xs);
   };
   const grade = (inc) => {
@@ -27,13 +28,16 @@ export function initLoad() {
     if (busy) return; busy = true; btn.disabled = true; $('loadGrade').hidden = true;
     ['vIdle', 'vDown', 'vUp'].forEach(i => ($(i).textContent = '—')); ['bIdle', 'bDown', 'bUp'].forEach(i => setBar(i, null, 1));
     try {
+      // نفس سيرفر فحص السرعة
+      $('loadStatus').textContent = 'نجهّز السيرفر...';
+      ({ server: srv } = await getTestServer()); $('loadSrv').textContent = `السيرفر: ${serverName(srv)}`;
       $('loadStatus').textContent = 'نقيس البنق والخط فاضي...';
       const idle = await sample(4, 0); $('vIdle').textContent = ms(idle);
       $('loadStatus').textContent = 'نحمّل بأقصى سرعة ونقيس البنق...';
-      let L = backgroundLoad('down', 9); const dn = await sample(6); L.stop(); await L.done.catch(() => {});
+      let L = backgroundLoad('down', 9, srv); const dn = await sample(6); L.stop(); await L.done.catch(() => {});
       $('vDown').textContent = ms(dn);
       $('loadStatus').textContent = 'نرفع بأقصى سرعة ونقيس البنق...';
-      L = backgroundLoad('up', 9); const up = await sample(6); L.stop(); await L.done.catch(() => {});
+      L = backgroundLoad('up', 9, srv); const up = await sample(6); L.stop(); await L.done.catch(() => {});
       $('vUp').textContent = ms(up);
       const max = Math.max(idle || 0, dn || 0, up || 0, 1) * 1.15;
       setBar('bIdle', idle, max); setBar('bDown', dn, max); setBar('bUp', up, max);

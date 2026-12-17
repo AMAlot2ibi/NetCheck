@@ -37,6 +37,11 @@ const LOGIN_ERRS = new Set(['100003', '125002', '125003', '108003']);
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 async function http(ip, path, opts = {}) {
+  const tabId = sess(ip).tab;
+  if (tabId != null) {
+    try { await chrome.tabs.get(tabId); return await inTab(tabId, ip, path, opts); }
+    catch { sess(ip).tab = null; /* المستخدم سكّر التبويب: نرجع للطريقة العادية */ }
+  }
   const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), opts.timeout || 8000);
   try {
     const r = await fetch(`http://${ip}${path}`, { credentials: 'include', cache: 'no-store', signal: ctl.signal, ...opts });
@@ -46,7 +51,50 @@ async function http(ip, path, opts = {}) {
     return { status: r.status, text };
   } finally { clearTimeout(to); }
 }
-const sess = (ip) => { if (!sessions.has(ip)) sessions.set(ip, { tokens: [] }); return sessions.get(ip); };
+const sess = (ip) => { if (!sessions.has(ip)) sessions.set(ip, { tokens: [], tab: null }); return sessions.get(ip); };
+
+/* ---------- طلب من داخل صفحة الراوتر نفسها (نفس طريقة تطبيق الآيفون) ---------- */
+async function inTab(tabId, ip, path, opts = {}) {
+  const [{ result } = {}] = await chrome.scripting.executeScript({
+    target: { tabId }, world: 'MAIN',
+    args: [path, opts.method || 'GET', opts.headers || {}, opts.body ?? null],
+    func: async (path, method, headers, body) => {
+      try {
+        const r = await fetch(path, { method, headers, body, credentials: 'include', cache: 'no-store' });
+        return { status: r.status, text: await r.text(), tok: r.headers.get('__RequestVerificationToken') || '' };
+      } catch (e) { return { status: 0, text: '', tok: '', err: String(e) }; }
+    }
+  });
+  if (!result || result.status === 0) throw new Error('tab fetch');
+  if (result.tok) sess(ip).tokens = result.tok.split('#').filter(Boolean);
+  return { status: result.status, text: result.text };
+}
+async function openRouterTab(ip) {
+  const tab = await chrome.tabs.create({ url: `http://${ip}/`, active: false });
+  await new Promise((resolve) => {
+    const done = () => { chrome.tabs.onUpdated.removeListener(on); clearTimeout(t); resolve(); };
+    const on = (id, info) => { if (id === tab.id && info.status === 'complete') done(); };
+    const t = setTimeout(done, 15000);
+    chrome.tabs.onUpdated.addListener(on);
+  });
+  return tab.id;
+}
+
+/* ---------- جلسة الراوتر: بعض الإصدارات ترسل SessionID داخل الرد بدل الكوكي ---------- */
+async function ensureSession(ip) {
+  try {
+    const r = await http(ip, '/api/webserver/SesTokInfo');
+    const ses = tag(r.text, 'SesInfo'), tok = tag(r.text, 'TokInfo');
+    if (tok) sess(ip).tokens = [tok];
+    const m = /SessionID=([^;]+)/.exec(ses);
+    if (m && chrome.cookies) await chrome.cookies.set({ url: `http://${ip}/`, name: 'SessionID', value: m[1], path: '/' }).catch(() => {});
+  } catch {}
+}
+// توكن الدخول بنفس ترتيب صفحة الراوتر/التطبيق: /token أول ثم SesTokInfo
+async function loginToken(ip) {
+  try { const b = await http(ip, '/api/webserver/token'); const t = tag(b.text, 'token'); if (t) return t.slice(-32); } catch {}
+  return freshToken(ip);
+}
 
 async function freshToken(ip) {
   const s = sess(ip);
@@ -89,8 +137,18 @@ async function hmac(keyBytes, msgBytes) {
 }
 const sha256 = async (b) => new Uint8Array(await crypto.subtle.digest('SHA-256', b));
 
+// يحسب clientproof (نفس حساب صفحة الراوتر، مطابق لتطبيق الآيفون)
+async function scramProof(password, saltHex, iter, nonce, server) {
+  const base = await crypto.subtle.importKey('raw', enc(password), 'PBKDF2', false, ['deriveBits']);
+  const salted = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: unhex(saltHex), iterations: iter }, base, 256));
+  const clientKey = await hmac(enc('Client Key'), salted);
+  const storedKey = await sha256(clientKey);
+  const sig = await hmac(enc(`${nonce},${server},${server}`), storedKey);
+  return hex(clientKey.map((b, i) => b ^ sig[i]));
+}
+
 async function scramLogin(ip, user, password) {
-  const tok = await freshToken(ip);
+  const tok = await loginToken(ip);
   const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
   const r1 = await http(ip, '/api/user/challenge_login', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', '__RequestVerificationToken': tok },
@@ -100,13 +158,7 @@ async function scramLogin(ip, user, password) {
   if (c1) return { ok: false, code: c1 };
   const salt = tag(r1.text, 'salt'), iter = +tag(r1.text, 'iterations'), server = tag(r1.text, 'servernonce');
   if (!salt || !iter || !server) return { ok: false, code: 'NO_SCRAM' };
-  const base = await crypto.subtle.importKey('raw', enc(password), 'PBKDF2', false, ['deriveBits']);
-  const salted = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: unhex(salt), iterations: iter }, base, 256));
-  // نفس حساب صفحة الراوتر (مطابق لتطبيق الآيفون)
-  const clientKey = await hmac(enc('Client Key'), salted);
-  const storedKey = await sha256(clientKey);
-  const sig = await hmac(enc(`${nonce},${server},${server}`), storedKey);
-  const proof = hex(clientKey.map((b, i) => b ^ sig[i]));
+  const proof = await scramProof(password, salt, iter, nonce, server);
   const r2 = await http(ip, '/api/user/authentication_login', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', '__RequestVerificationToken': sess(ip).tokens[0] || tok },
     body: `<?xml version="1.0" encoding="UTF-8"?><request><clientproof>${proof}</clientproof><finalnonce>${server}</finalnonce></request>`
@@ -128,12 +180,104 @@ async function legacyLogin(ip, user, password) {
   return c ? { ok: false, code: c } : { ok: true };
 }
 
+const WRONG = ['108006', '108007', '108010'];
+const loggedIn = async (ip) => { try { return tag((await http(ip, '/api/user/state-login')).text, 'State') === '0'; } catch { return false; } };
+
+// الدخول من داخل صفحة الراوتر: SCRAM بنفس طلبات الصفحة، وإذا ما تدعمه نعبّي نموذج الدخول ونضغط
+async function pageLogin(ip, user, password, allowScram) {
+  const tabId = await openRouterTab(ip);
+  const run = async (func, args = []) => (await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func, args }))[0]?.result;
+  const pageState = () => run(async () => { try { const t = await (await fetch('/api/user/state-login', { credentials: 'include', cache: 'no-store' })).text(); return /<State>\s*0\s*<\/State>/.test(t); } catch { return false; } });
+  try {
+    if (await pageState()) return { ok: true, tabId };
+    let res = { ok: false, code: 'NO_SCRAM' };
+    if (allowScram) {
+      const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
+      const ch = await run(async (U, NONCE) => {
+        const parse = (t) => new DOMParser().parseFromString(t, 'text/xml');
+        const get = async (u) => (await fetch(u, { credentials: 'include', cache: 'no-store' })).text();
+        let tok = '';
+        try { tok = (parse(await get('/api/webserver/token')).querySelector('token')?.textContent || '').slice(-32); } catch {}
+        if (!tok) { try { tok = parse(await get('/api/webserver/SesTokInfo')).querySelector('TokInfo')?.textContent || ''; } catch {} }
+        try {
+          const r = await fetch('/api/user/challenge_login', { method: 'POST', credentials: 'include',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', '__RequestVerificationToken': tok },
+            body: '<?xml version="1.0" encoding="UTF-8"?><request><username>' + U + '</username><firstnonce>' + NONCE + '</firstnonce><mode>1</mode></request>' });
+          const d = parse(await r.text());
+          const code = d.querySelector('error code')?.textContent; if (code) return { error: code };
+          const g = (n) => d.querySelector(n)?.textContent || '';
+          return { salt: g('salt'), iterations: g('iterations'), servernonce: g('servernonce'), token: (r.headers.get('__RequestVerificationToken') || '').split('#')[0] || tok };
+        } catch { return { error: 'js' }; }
+      }, [esc(user), nonce]);
+      if (ch?.error) res = { ok: false, code: ch.error };
+      else if (ch?.salt && ch?.servernonce && +ch.iterations) {
+        const proof = await scramProof(password, ch.salt, +ch.iterations, nonce, ch.servernonce);
+        const fin = await run(async (PROOF, FINAL, TOK) => {
+          try {
+            const r = await fetch('/api/user/authentication_login', { method: 'POST', credentials: 'include',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', '__RequestVerificationToken': TOK },
+              body: '<?xml version="1.0" encoding="UTF-8"?><request><clientproof>' + PROOF + '</clientproof><finalnonce>' + FINAL + '</finalnonce></request>' });
+            const t = await r.text();
+            return t.includes('<error>') ? (new DOMParser().parseFromString(t, 'text/xml').querySelector('error code')?.textContent || 'ERR') : 'OK';
+          } catch { return 'js'; }
+        }, [proof, ch.servernonce, ch.token]);
+        res = fin === 'OK' ? { ok: true } : { ok: false, code: fin };
+      }
+      if (res.ok && (await pageState())) return { ok: true, tabId };
+      if (WRONG.includes(res.code) || res.code === '108003') { chrome.tabs.remove(tabId).catch(() => {}); return res; }
+    }
+    // نموذج الدخول في الصفحة (محاولة وحدة عشان ما ينقفل الحساب)
+    for (let i = 0; i < 12; i++) {
+      const r = await run((U, P) => {
+        const visible = (el) => !!el && el.offsetParent !== null;
+        const pw = [...document.querySelectorAll('input[type="password"]')].find(visible);
+        if (!pw) return 'NO_FORM';
+        const setVal = (el, v) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v); ['input', 'change', 'keyup', 'blur'].forEach(t => el.dispatchEvent(new Event(t, { bubbles: true }))); };
+        const u = document.querySelector('#login_username, #username, #userName, input[name="username"]') || [...document.querySelectorAll('input[type="text"]')].find(visible);
+        if (u && visible(u) && U) setVal(u, U);
+        setVal(pw, P);
+        const named = document.querySelector('#login_btn, #pop_login, #loginBtn, #login_button, #btnLogin, button[type="submit"], input[type="submit"]');
+        const byText = [...document.querySelectorAll('button, a, div, span, input[type="button"]')].find(b => visible(b) && /^(log ?in|sign ?in|تسجيل الدخول|تسجيل دخول|دخول|登录)$/i.test((b.innerText || b.value || '').trim()));
+        const btn = named && visible(named) ? named : byText;
+        if (btn) { btn.click(); return 'CLICKED'; }
+        pw.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+        if (pw.form?.requestSubmit) pw.form.requestSubmit();
+        return 'ENTER';
+      }, [user, password]);
+      if (r === 'CLICKED' || r === 'ENTER') {
+        for (let k = 0; k < 10; k++) { await new Promise(z => setTimeout(z, 600)); if (await pageState()) return { ok: true, tabId }; }
+        break;
+      }
+      await new Promise(z => setTimeout(z, 700));
+    }
+    chrome.tabs.remove(tabId).catch(() => {});
+    return { ok: false, code: res.code === 'NO_SCRAM' ? 'PAGE' : res.code };
+  } catch (e) { chrome.tabs.remove(tabId).catch(() => {}); return { ok: false, code: 'PAGE' }; }
+}
+
 async function login(ip, user, password) {
   await spoofHeaders(ip);
+  const s = sess(ip);
+  if (s.tab != null) { chrome.tabs.remove(s.tab).catch(() => {}); s.tab = null; }
+  await ensureSession(ip);
+  // ١) الدخول المباشر من الإضافة
   let r = await scramLogin(ip, user, password).catch(() => ({ ok: false, code: 'NO_SCRAM' }));
-  if (!r.ok && !['108006', '108007', '108003', '108010'].includes(r.code)) r = await legacyLogin(ip, user, password).catch(() => ({ ok: false, code: 'NET' }));
-  if (r.ok) await freshToken(ip);
-  return r;
+  if (r.code === '108003') return { ...r, stage: 'direct' };
+  if (!r.ok && !WRONG.includes(r.code)) {
+    const l = await legacyLogin(ip, user, password).catch(() => ({ ok: false, code: 'NET' }));
+    if (l.ok || WRONG.includes(l.code) || l.code === '108003') r = { ...l, legacy: true };
+  }
+  if (r.ok && (await loggedIn(ip))) { await freshToken(ip); return { ok: true, stage: 'direct' }; }
+  // ٢) نفس طريقة التطبيق: من داخل صفحة الراوتر (لو المباشر انرفض بسبب الجلسة مو الباسورد)
+  const directCode = r.ok ? 'SESSION' : r.code;
+  // لو الراوتر ما يدعم SCRAM (دخل بالطريقة القديمة) ما نعيد SCRAM في الصفحة، عشان ما تكثر المحاولات
+  const p = await pageLogin(ip, user, password, !r.legacy);
+  if (!p.ok) return { ok: false, code: p.code || directCode, stage: 'page', direct: directCode };
+  // نتأكد هل الإضافة صارت تقدر تقرأ بنفسها، وإلا نخلي تبويب الراوتر مفتوح ونمرّر الطلبات عن طريقه
+  if (await loggedIn(ip)) { chrome.tabs.remove(p.tabId).catch(() => {}); }
+  else { s.tab = p.tabId; }
+  await freshToken(ip);
+  return { ok: true, stage: s.tab != null ? 'tab' : 'page' };
 }
 
 async function autoLogin(ip) {
