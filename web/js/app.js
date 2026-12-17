@@ -4,6 +4,7 @@ import { initSpeed } from './speed.js';
 import { initLoad, initMonitor, initDNS, initDataCenters } from './tools.js';
 import { initRouter } from './router.js';
 import { initExtUpdate } from './ext-update.js';
+import { warmTestServer } from './test-server.js';
 
 try { performance.setResourceTimingBufferSize(2000); } catch {}
 addEventListener('pingah:clear-timings', () => performance.clearResourceTimings());
@@ -31,7 +32,7 @@ function startApp(user) {
   document.querySelector('.account').hidden = false; // زر الخروج يقفل الموقع من جديد
   const go = () => {
     auth.hidden = true; app.hidden = false;
-    initSpeed(); initLoad(); initMonitor(); initDNS(); initDataCenters(); initRouter(); initExtUpdate();
+    initSpeed(); initLoad(); initMonitor(); initDNS(); initDataCenters(); initRouter(); initExtUpdate(); warmTestServer();
     history.replaceState(null, '', location.pathname);
     show('speed', true);
     reveal(document.querySelector('.topbar'));

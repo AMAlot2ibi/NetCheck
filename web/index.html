@@ -136,7 +136,7 @@
         <div class="bar-row"><span>أثناء الرفع</span><div class="track"><i id="bUp" class="acc"></i></div><b id="vUp">—</b></div>
       </div>
       <p class="muted small rv" id="loadStatus"></p>
-      <p class="muted small rv" id="loadSrv"></p>
+      <p class="muted small rv" id="loadSrv" data-srv="السيرفر: ">السيرفر: نختاره...</p>
     </section>
 
     <!-- مراقبة البنق -->
@@ -147,8 +147,7 @@
       <div class="actions rv">
         <label class="select"><span class="sr">الهدف</span>
           <select id="monTarget">
-            <option value="cf">Cloudflare (الأقرب)</option>
-            <option value="me-south-1">AWS البحرين</option>
+            <option value="srv">سيرفر الفحص (نفس صفحة السرعة)</option>
             <option value="me-central-1">AWS الإمارات</option>
             <option value="eu-central-1">AWS فرانكفورت</option>
           </select>
@@ -162,6 +161,7 @@
         <article class="stat"><h3>ضياع</h3><p class="v"><b id="mLoss">—</b> <small>%</small></p></article>
       </div>
       <canvas id="monChart" class="chart rv" height="220" role="img" aria-label="رسم البنق عبر الوقت"></canvas>
+      <p class="muted small rv" data-srv="سيرفر الفحص: ">سيرفر الفحص: نختاره...</p>
     </section>
 
     <!-- DNS -->
@@ -171,14 +171,14 @@
       <p class="muted rv lead">نقيس زمن الاستعلام لكل مزوّد من شبكتك أنت، والأسرع يطلع فوق.</p>
       <div class="actions rv"><button class="btn primary big" id="dnsStart" type="button">قارن الآن</button></div>
       <ol class="dns-list rv" id="dnsList"></ol>
-      <p class="muted small rv">المتصفح يقدر يختبر المزوّدين اللي يدعمون DNS عبر HTTPS بس. أما الـ IP المخصص فتختبره الإضافة أو التطبيق.</p>
+      <p class="muted small rv">هذا الاختبار يقيس شركات الـ DNS نفسها (كل شركة على سيرفراتها)، فما يتغيّر مع سيرفر الفحص. المتصفح يقدر يختبر المزوّدين اللي يدعمون DNS عبر HTTPS بس، أما الـ IP المخصص فتختبره الإضافة أو التطبيق.</p>
     </section>
 
     <!-- مراكز البيانات -->
     <section class="view" id="view-map" data-view="map" hidden aria-labelledby="h-map">
       <p class="eyebrow rv"><i class="dot"></i>سيرفرات الألعاب</p>
       <h1 id="h-map" class="rv">مراكز البيانات القريبة</h1>
-      <p class="muted rv lead">بنق تقريبي من شبكتك لأشهر مناطق السيرفرات.</p>
+      <p class="muted rv lead">بنق تقريبي من شبكتك لأشهر مناطق سيرفرات الألعاب (AWS). هذي مناطق ثابتة، فما تتغيّر مع سيرفر الفحص.</p>
       <div class="actions rv"><button class="btn primary" id="mapStart" type="button">قِس البنق</button></div>
       <div class="map-wrap rv"><div id="dcMap" class="map" dir="ltr" role="region" aria-label="خريطة مراكز البيانات"></div><div class="dc-side"><ol class="dc-list" id="dcList"></ol><p class="muted small" id="dcNote"></p></div></div>
     </section>

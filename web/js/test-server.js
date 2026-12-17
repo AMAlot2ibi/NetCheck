@@ -26,8 +26,20 @@ export async function getTestServer({ fresh = false } = {}) {
     const best = (await rank((await speedtestServers('riyadh')).slice(0, 12).map(ooklaServer)))[0];
     if (best) { server = best.o; via = 'ookla'; } else { server = CLOUDFLARE; via = 'cf'; }
   }
-  return (cache = { server, via, at: Date.now() });
+  cache = { server, via, at: Date.now() };
+  announce();
+  return cache;
 }
+
+/* ---------- مكان واحد للسيرفر: أي تغيير يوصل لكل صفحات الموقع ---------- */
+export const currentServer = () => cache;
+function announce() {
+  document.querySelectorAll('[data-srv]').forEach(el => (el.textContent = `${el.dataset.srv}${serverName(cache.server)}`));
+  document.dispatchEvent(new CustomEvent('pingah:server', { detail: cache }));
+}
+let warming = null;
+/** نختار السيرفر أول ما يفتح الموقع عشان كل الصفحات تعرف اسمه */
+export const warmTestServer = () => (warming ||= getTestServer().catch(() => null));
 
 /** اسم السيرفر للعرض */
 export const serverName = (s) => s.kind === 'fast' ? `FAST · Netflix · ${cityAr(s.city)}`

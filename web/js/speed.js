@@ -26,6 +26,8 @@ export function initSpeed() {
     $('srvLabel').textContent = via ? serverName(server) : 'FAST · Netflix';
   };
   credit();
+  // السيرفر يتحدد من مكان واحد (test-server.js)؛ أي تغيير يوصل هنا وللصفحات الثانية
+  document.addEventListener('pingah:server', (e) => { if (!running) { server = e.detail.server; via = e.detail.via; credit(); } });
 
   /* ---------- دائرة التقدّم: خط يمشي حول الدائرة لين يكتمل = نهاية المرحلة ---------- */
   let prog = 0;

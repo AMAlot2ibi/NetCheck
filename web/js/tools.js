@@ -1,5 +1,5 @@
 // البنق تحت الضغط + مراقبة البنق + DNS + مراكز البيانات
-import { getTestServer, serverName } from './test-server.js';
+import { getTestServer, serverName, currentServer } from './test-server.js';
 import { cfPing, awsPing, backgroundLoad, median, sleep, DNS_PROVIDERS, dnsTest, REGIONS, regionPing, PING_LIMIT } from './net.js';
 import { SmoothNumber } from './motion.js';
 import { pref } from './store.js';
@@ -30,7 +30,7 @@ export function initLoad() {
     try {
       // نفس سيرفر فحص السرعة
       $('loadStatus').textContent = 'نجهّز السيرفر...';
-      ({ server: srv } = await getTestServer()); $('loadSrv').textContent = `السيرفر: ${serverName(srv)}`;
+      ({ server: srv } = await getTestServer());
       $('loadStatus').textContent = 'نقيس البنق والخط فاضي...';
       const idle = await sample(4, 0); $('vIdle').textContent = ms(idle);
       $('loadStatus').textContent = 'نحمّل بأقصى سرعة ونقيس البنق...';
@@ -53,7 +53,10 @@ export function initLoad() {
 /* ---------- مراقبة البنق ---------- */
 export function initMonitor() {
   const btn = $('monStart'); const sel = $('monTarget'); const cv = $('monChart');
-  sel.value = pref.get('monTarget', 'cf');
+  sel.value = pref.get('monTarget', 'srv');
+  let srv = null, fails = 0;
+  // لو تغيّر سيرفر الفحص (من صفحة السرعة) نكمل المراقبة عليه مباشرة
+  document.addEventListener('pingah:server', (e) => { srv = e.detail.server; fails = 0; });
   sel.addEventListener('change', () => pref.set('monTarget', sel.value));
   const now = new SmoothNumber($('mNow'), { tau: 0.35 });
   let on = false, data = [], lost = 0, total = 0;
@@ -81,7 +84,13 @@ export function initMonitor() {
   const loop = async () => {
     while (on) {
       const t = sel.value;
-      const v = t === 'cf' ? await cfPing() : await awsPing(t);
+      let v;
+      if (t === 'srv') {
+        if (!srv) srv = (currentServer() || await getTestServer()).server;
+        v = await srv.ping();
+        // روابط Netflix لها مدة: لو فشل ٣ مرات ورا بعض نجدد السيرفر
+        if (v == null && ++fails >= 3) { fails = 0; srv = (await getTestServer({ fresh: true })).server; } else if (v != null) fails = 0;
+      } else v = await awsPing(t);
       total++; if (v == null) lost++;
       data.push(v); if (data.length > 3600) data.shift();
       const valid = data.filter(x => x != null);
@@ -94,7 +103,7 @@ export function initMonitor() {
   };
   btn.addEventListener('click', () => {
     on = !on; btn.textContent = on ? 'إيقاف' : 'ابدأ';
-    if (on) { data = []; lost = 0; total = 0; if (sel.value !== 'cf') awsPing(sel.value); loop(); }
+    if (on) { data = []; lost = 0; total = 0; if (sel.value !== 'srv') awsPing(sel.value); loop(); }
   });
   addEventListener('resize', draw);
   document.addEventListener('pingah:theme', draw);
