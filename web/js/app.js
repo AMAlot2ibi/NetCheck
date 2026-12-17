@@ -8,18 +8,8 @@ try { performance.setResourceTimingBufferSize(2000); } catch {}
 addEventListener('pingah:clear-timings', () => performance.clearResourceTimings());
 setInterval(() => performance.clearResourceTimings(), 60000);
 
-// الألوان: نبض (أسود وبرتقالي) أو رمادي وبيج — هذا الاختيار الوحيد اللي ينحفظ
-const setTheme = (t) => {
-  if (t === 'sand') document.documentElement.dataset.theme = 'sand'; else delete document.documentElement.dataset.theme;
-  try { localStorage.setItem('pingah.theme', t); } catch {}
-  document.querySelectorAll('[data-theme-pick]').forEach(b => b.setAttribute('aria-pressed', b.dataset.themePick === t));
-  document.dispatchEvent(new CustomEvent('pingah:theme'));
-};
-document.querySelectorAll('[data-theme-pick]').forEach(b => b.addEventListener('click', () => setTheme(b.dataset.themePick)));
-setTheme(document.documentElement.dataset.theme === 'sand' ? 'sand' : 'pulse');
-
-// كل زيارة تبدأ من جديد: نمسح أي حالة قديمة محفوظة (ما عدا الألوان وسجل النتائج)
-try { Object.keys(localStorage).filter(k => k.startsWith('pingah.') && !['pingah.theme', 'pingah.results'].includes(k)).forEach(k => localStorage.removeItem(k)); } catch {}
+// كل زيارة تبدأ من جديد: نمسح أي حالة قديمة محفوظة (ما عدا سجل النتائج)
+try { Object.keys(localStorage).filter(k => k.startsWith('pingah.') && k !== 'pingah.results').forEach(k => localStorage.removeItem(k)); } catch {}
 
 const views = [...document.querySelectorAll('.view')];
 const tabs = [...document.querySelectorAll('.tabs a')];

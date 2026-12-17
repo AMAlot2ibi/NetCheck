@@ -161,6 +161,19 @@ main{max-width:1200px;margin:0 auto;padding:var(--s5) 24px 96px;outline:none;ove
 .toggle{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:44px}
 .toggle input{width:44px;height:26px;accent-color:var(--acc)}
 
+/* خلفية خريطة النبض (تظهر مع الرمادي والبيج بس) */
+.bg-map{display:none;position:fixed;inset:0;z-index:0;pointer-events:none}
+.bg-map::after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 75% 70% at 50% 50%,rgba(38,37,35,0) 45%,rgba(216,189,148,.14) 85%,rgba(216,189,148,.28) 100%)}
+:root[data-theme="sand"] .bg-map{display:block}
+.bg-map svg{opacity:.75}
+/* البطاقات تغطي الخلفية عشان الأرقام تبان واضحة */
+:root[data-theme="sand"] :is(.stat,.mini,.card,.history,.grade,.chart,.map,.dns-list li,.dc-list li,.btn,.chip){background-color:rgba(var(--bg-rgb),.86)}
+:root[data-theme="sand"] .btn.primary,:root[data-theme="sand"] .chip[aria-pressed="true"]{background-color:rgba(var(--bg-rgb),.9);box-shadow:inset 0 0 0 100vmax var(--acc-08)}
+:root[data-theme="sand"] .gauge .r4.core{background:rgba(var(--bg-rgb),.9)}
+:root[data-theme="sand"] #app,:root[data-theme="sand"] #auth{position:relative;z-index:1}
+.bg-ping{transform-origin:720px 700px;animation:bgping 2.6s ease-out infinite}
+@keyframes bgping{from{transform:scale(1);opacity:.7}to{transform:scale(9);opacity:0}}
+
 /* الحركة: تنفّس */
 .br{animation:breathe 4.8s ease-in-out infinite;transform-origin:center}
 .r2.br{animation-delay:.4s}.r3.br{animation-delay:.8s}.r4.br{animation-delay:1.2s}
