@@ -1,4 +1,4 @@
-import { cfMeta, download, upload, median, jitterOf, sleep, CLOUDFLARE, ooklaServer, speedtestServers } from './net.js';
+import { cfMeta, download, upload, median, jitterOf, sleep, CLOUDFLARE, ooklaServer, speedtestServers, fastServer, fastTargets } from './net.js';
 import { pref } from './store.js';
 import { SmoothNumber, fmtSpeed } from './motion.js';
 import { saveResult, loadResults } from './store.js';
@@ -24,40 +24,63 @@ export function initSpeed() {
   const short = (sp) => (/stc|saudi telecom/i.test(sp) ? 'STC' : /mobily/i.test(sp) ? 'موبايلي' : /zain/i.test(sp) ? 'زين' : /go telecom|atheeb/i.test(sp) ? 'GO' : sp.split(/[(-]/)[0].trim());
   const cityChips = [...document.querySelectorAll('#srvPick [data-city]')];
   const list = $('srvList');
+  const FAST_CITY = { Riyadh: 'الرياض', Jeddah: 'جدة', Jiddah: 'جدة', Dammam: 'الدمام', 'Al Khobar': 'الخبر', Khobar: 'الخبر', Dhahran: 'الظهران', Makkah: 'مكة', Mecca: 'مكة', Medina: 'المدينة', Manama: 'البحرين', Dubai: 'دبي', Fujairah: 'الفجيرة', 'Kuwait City': 'الكويت', Doha: 'الدوحة', Muscat: 'مسقط', Frankfurt: 'فرانكفورت', Marseille: 'مرسيليا', London: 'لندن' };
+  const fcity = (c) => FAST_CITY[c] || c;
   const credit = () => {
     $('srvCredit').innerHTML = server.kind === 'ookla'
       ? `القياس عبر سيرفرات <b>Speedtest® by Ookla</b> · ${server.sponsor} (${server.name})`
-      : 'القياس عبر شبكة Cloudflare';
-    $('srvLabel').textContent = server.kind === 'ookla' ? `سيرفر Speedtest · ${short(server.sponsor)} · ${AR_CITY[server.name] || server.name}` : cfLabel;
+      : server.kind === 'fast'
+        ? `الاختبار على سيرفرات <b>FAST.com</b> من Netflix (${fcity(server.city)}). FAST.com وNetflix علامات تجارية لشركة Netflix وجميع الحقوق لهم، وبِنقة موقع شخصي غير تابع لهم.`
+        : 'القياس عبر شبكة Cloudflare';
+    $('srvLabel').textContent = server.kind === 'ookla' ? `سيرفر Speedtest · ${short(server.sponsor)} · ${AR_CITY[server.name] || server.name}`
+      : server.kind === 'fast' ? `سيرفر FAST (Netflix) · ${fcity(server.city)}` : cfLabel;
   };
-  const pickServer = (s, save = true) => {
-    server = s ? ooklaServer(s) : CLOUDFLARE;
+  // s: كائن سيرفر جاهز (Ookla أو Fast) أو null = Cloudflare
+  const pickServer = (s) => {
+    server = s || CLOUDFLARE;
     [...list.children].forEach(c => c.setAttribute('aria-pressed', c.dataset.host === s?.host));
-    if (save) pref.set('speedServer', s || null);
     credit();
   };
-  const showCity = async (city, keep) => {
+  // نقيس بنق كل سيرفر ونرتبهم: الأسرع أول
+  const rank = async (objs) => {
+    const scored = await Promise.all(objs.map(async o => {
+      await o.ping(); const a = await o.ping(); const b2 = await o.ping();
+      const v = [a, b2].filter(n => n != null); return { o, ms: v.length ? Math.min(...v) : null };
+    }));
+    return scored.filter(x => x.ms != null).sort((a, b) => a.ms - b.ms);
+  };
+  const fill = (ok, label) => {
+    list.innerHTML = ok.map(x => `<button type="button" class="chip" data-host="${x.o.host}" aria-pressed="false">${label(x.o)} <small>${Math.round(x.ms)} ms</small></button>`).join('');
+    [...list.children].forEach(c => c.onclick = () => { if (!running) pickServer(ok.find(x => x.o.host === c.dataset.host).o); });
+    pickServer(ok[0].o);
+  };
+  let seq = 0;
+  const showCity = async (city) => {
+    const my = ++seq;
     cityChips.forEach(c => c.setAttribute('aria-pressed', c.dataset.city === city));
     pref.set('speedCity', city);
     if (city === 'auto') { list.innerHTML = ''; pickServer(null); return; }
+    if (city === 'fast') {
+      list.innerHTML = '<span class="muted small">نجيب أقرب سيرفرات Netflix...</span>';
+      const ts = await fastTargets(); if (my !== seq) return;
+      const seen = new Set(); const objs = ts.map(fastServer).filter(o => !seen.has(o.host) && seen.add(o.host));
+      if (!objs.length) { list.innerHTML = '<span class="muted small">سيرفرات FAST ما ردّت الحين. نقيس على Cloudflare.</span>'; pickServer(null); return; }
+      list.innerHTML = '<span class="muted small">نختار الأسرع...</span>';
+      const ok = await rank(objs); if (my !== seq) return;
+      if (!ok.length) { list.innerHTML = '<span class="muted small">سيرفرات FAST ما ردّت من المتصفح. نقيس على Cloudflare.</span>'; pickServer(null); return; }
+      fill(ok, o => `Netflix · ${fcity(o.city)}`);
+      return;
+    }
     list.innerHTML = '<span class="muted small">نجيب سيرفرات Speedtest...</span>';
-    const servers = await speedtestServers(city);
-    if (!servers.length) { list.innerHTML = '<span class="muted small">ما لقينا سيرفرات في هالمدينة الحين. جرّب مدينة ثانية.</span>'; pickServer(null, false); return; }
-    // نقيس بنق كل سيرفر بسرعة ونرتبهم: الأسرع أول
+    const servers = await speedtestServers(city); if (my !== seq) return;
+    if (!servers.length) { list.innerHTML = '<span class="muted small">ما لقينا سيرفرات في هالمدينة الحين. جرّب مدينة ثانية.</span>'; pickServer(null); return; }
     list.innerHTML = '<span class="muted small">نختار الأسرع...</span>';
-    const scored = await Promise.all(servers.slice(0, 12).map(async x => {
-      const o = ooklaServer(x); await o.ping(); const a = await o.ping(); const b2 = await o.ping();
-      const v = [a, b2].filter(n => n != null); return { ...x, ms: v.length ? Math.min(...v) : null };
-    }));
-    const ok = scored.filter(x => x.ms != null).sort((a, b) => a.ms - b.ms);
-    if (!ok.length) { list.innerHTML = '<span class="muted small">سيرفرات هالمدينة ما ردّت من المتصفح. جرّب مدينة ثانية أو "تلقائي".</span>'; pickServer(null, false); return; }
-    list.innerHTML = ok.map(x => `<button type="button" class="chip" data-host="${x.host}" aria-pressed="false">${short(x.sponsor)} · ${AR_CITY[x.name] || x.name} <small>${Math.round(x.ms)} ms</small></button>`).join('');
-    [...list.children].forEach(c => c.onclick = () => pickServer(ok.find(x => x.host === c.dataset.host)));
-    const saved = keep && pref.get('speedServer', null);
-    pickServer(ok.find(x => x.host === saved?.host) || ok[0]);
+    const ok = await rank(servers.slice(0, 12).map(ooklaServer)); if (my !== seq) return;
+    if (!ok.length) { list.innerHTML = '<span class="muted small">سيرفرات هالمدينة ما ردّت من المتصفح. جرّب مدينة ثانية أو "تلقائي".</span>'; pickServer(null); return; }
+    fill(ok, o => `${short(o.sponsor)} · ${AR_CITY[o.name] || o.name}`);
   };
   cityChips.forEach(c => c.onclick = () => { if (!running) showCity(c.dataset.city); });
-  showCity(pref.get('speedCity', 'auto'), true);
+  showCity('fast');
 
   // مراكز Cloudflare (رمز المطار): الاسم يوضح أي مدينة يقيس منها الفحص
   const COLO = { RUH: 'الرياض', JED: 'جدة', DMM: 'الدمام', BAH: 'البحرين', DXB: 'دبي', FJR: 'الفجيرة', KWI: 'الكويت', DOH: 'الدوحة', MCT: 'مسقط', AMM: 'عمّان', CAI: 'القاهرة', FRA: 'فرانكفورت', MRS: 'مرسيليا', LHR: 'لندن' };
@@ -96,6 +119,8 @@ export function initSpeed() {
 
   btn.addEventListener('click', async () => {
     if (running) { ctl?.abort(); finish(); setPhase('توقف الفحص'); return; }
+    // روابط Netflix موقّعة ولها مدة: لو القائمة قديمة نجددها قبل الفحص
+    if (server.kind === 'fast' && Date.now() - server.at > 15 * 60e3) { btn.disabled = true; await showCity('fast'); btn.disabled = false; }
     running = true; ctl = new AbortController(); pings = [];
     $('speedErr').hidden = true;
     gauge.classList.add('running'); btn.textContent = 'إيقاف';
@@ -129,11 +154,12 @@ export function initSpeed() {
       // النتيجة: التنزيل يرجع للدائرة الكبيرة بهدوء
       setPhase('ميقابت/ث تنزيل');
       big.format = fmtSpeed(false); big.set(down);
-      saveResult({ at: Date.now(), down, up, ping, jitter: jit, server: server.kind === 'ookla' ? `Speedtest · ${server.sponsor} · ${server.name}` : 'Cloudflare' });
+      saveResult({ at: Date.now(), down, up, ping, jitter: jit, server: server.kind === 'ookla' ? `Speedtest · ${server.sponsor} · ${server.name}` : server.kind === 'fast' ? `FAST (Netflix) · ${fcity(server.city)}` : 'Cloudflare' });
       renderHistory();
     } catch (e) {
       $('speedErr').textContent = server.kind === 'ookla'
         ? `سيرفر ${server.sponsor} ما سمح بالفحص من المتصفح. اختر سيرفر ثاني أو "تلقائي".`
+        : server.kind === 'fast' ? 'سيرفر Netflix ما كمّل الفحص. اختر سيرفر ثاني أو اضغط FAST مرة ثانية لتحديث القائمة.'
         : 'ما قدرنا نوصل لسيرفر الفحص. تأكد من الاتصال وجرّب مرة ثانية.';
       $('speedErr').hidden = false; setPhase('—');
     } finally { finish(); }

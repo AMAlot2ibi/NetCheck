@@ -40,6 +40,22 @@ export function ooklaServer(s) {
   };
 }
 
+/** سيرفر FAST.com (Netflix Open Connect): الروابط تسمح للمتصفح (CORS *) */
+export function fastServer(t) {
+  const at = (range) => t.url.replace('/speedtest?', `/speedtest/range/${range}?`);
+  return {
+    kind: 'fast', label: `FAST · ${t.city}`, city: t.city, country: t.country, host: t.url.split('/')[2],
+    ping: () => timedFetch(at('0-0')),
+    down: () => at('0-26214400'),
+    up: () => t.url,
+    at: Date.now()
+  };
+}
+/** أقرب سيرفرات Netflix (عن طريق دالة الموقع /api/fast) */
+export async function fastTargets() {
+  try { const r = await fetch('api/fast', { cache: 'no-store' }); const j = await r.json(); return j.targets || []; } catch { return []; }
+}
+
 /** قائمة سيرفرات Speedtest في مدينة (عن طريق دالة الموقع /api/servers) */
 export async function speedtestServers(city) {
   try { const r = await fetch(`api/servers?city=${encodeURIComponent(city)}`, { cache: 'no-store' }); if (!r.ok) return []; return await r.json(); } catch { return []; }
