@@ -129,13 +129,14 @@ export function initDataCenters() {
     if (!(await waitLeaflet())) { box.innerHTML = '<p class="muted small map-msg">ما قدرنا نحمّل الخريطة. حدّث الصفحة وجرّب مرة ثانية.</p>'; building = null; return; }
     await visible(); // الخريطة لازم تنبني وهي ظاهرة، وإلا تطلع فاضية
     map = L.map(box, { zoomControl: true, attributionControl: true, worldCopyJump: true }).setView([33, 35], 3);
-    const carto = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom: 8, subdomains: 'abcd', attribution: '&copy; OpenStreetMap &copy; CARTO' });
+    // خرائط OpenStreetMap (بدون مفتاح)، نلوّنها داكنة بالـ CSS. لو ما نزلت نحوّل لخرائط Esri الداكنة
+    const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { minZoom: 2, maxZoom: 8, className: 'osm-dark', attribution: '&copy; OpenStreetMap' });
     let fails = 0, switched = false;
-    carto.on('tileerror', () => { // لو خرائط CARTO محجوبة نحوّل لخرائط OpenStreetMap
-      if (++fails < 4 || switched) return; switched = true; map.removeLayer(carto);
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 8, className: 'osm-dark', attribution: '&copy; OpenStreetMap' }).addTo(map);
+    osm.on('tileerror', () => {
+      if (++fails < 4 || switched) return; switched = true; map.removeLayer(osm);
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', { minZoom: 2, maxZoom: 8, attribution: 'Tiles &copy; Esri' }).addTo(map);
     });
-    carto.addTo(map);
+    osm.addTo(map);
     REGIONS.forEach(r => {
       markers[r.id] = L.circleMarker([r.lat, r.lng], { radius: 8, color: acc(), weight: 1.5, fillColor: '#777', fillOpacity: .9 })
         .addTo(map).bindTooltip(r.name, { direction: 'top' });
