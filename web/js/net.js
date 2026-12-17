@@ -33,7 +33,8 @@ export function ooklaServer(s) {
   const base = `https://${s.host}`;
   return {
     kind: 'ookla', label: `${s.sponsor} · ${s.name}`, host: s.host, sponsor: s.sponsor, name: s.name,
-    ping: () => timedFetch(`${base}/hello`, { mode: 'no-cors' }),
+    // طلب عادي (CORS): السيرفر اللي ما يسمح للمتصفح ما يرد هنا، فما يطلع في القائمة
+    ping: () => timedFetch(`${base}/hello`),
     down: (r) => `${base}/download?size=25000000&nocache=${r}`,
     up: (r) => `${base}/upload?nocache=${r}`
   };

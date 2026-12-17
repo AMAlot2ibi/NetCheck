@@ -12,6 +12,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Alexandria:wght@200;300;400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin>
 <link rel="stylesheet" href="css/app.css">
+<script>try{var t=localStorage.getItem("pingah.theme");if(t==="sand")document.documentElement.dataset.theme="sand"}catch(e){}</script>
 </head>
 <body>
 
@@ -73,6 +74,10 @@
       <a href="#router" data-tab="router">الراوتر</a>
     </nav>
     <div class="account">
+      <div class="theme-sw" role="group" aria-label="ألوان الموقع">
+        <button type="button" data-theme-pick="pulse" aria-label="أسود وبرتقالي"><span style="background:linear-gradient(135deg,#000 50%,#FF8A3D 50%)"></span></button>
+        <button type="button" data-theme-pick="sand" aria-label="رمادي وبيج"><span style="background:linear-gradient(135deg,#3a3936 50%,#D8BD94 50%)"></span></button>
+      </div>
       <span class="muted small" id="userEmail" dir="ltr"></span>
       <button class="btn ghost small" type="button" id="logout">خروج</button>
     </div>

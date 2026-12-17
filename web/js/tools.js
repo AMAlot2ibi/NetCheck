@@ -63,7 +63,7 @@ export function initMonitor() {
     const avg = valid.reduce((a, b) => a + b, 0) / (valid.length || 1);
     c.strokeStyle = 'rgba(255,255,255,.12)'; c.setLineDash([4, 4]); c.beginPath();
     const ay = h - (avg / max) * (h - 20) - 10; c.moveTo(0, ay); c.lineTo(w, ay); c.stroke(); c.setLineDash([]);
-    c.strokeStyle = '#FF8A3D'; c.lineWidth = 2; c.lineJoin = 'round'; c.beginPath();
+    c.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--acc').trim() || '#FF8A3D'; c.lineWidth = 2; c.lineJoin = 'round'; c.beginPath();
     let pen = false;
     pts.forEach((v, i) => {
       const x = (i / 119) * w;
@@ -93,6 +93,7 @@ export function initMonitor() {
     if (on) { data = []; lost = 0; total = 0; if (sel.value !== 'cf') awsPing(sel.value); loop(); }
   });
   addEventListener('resize', draw);
+  document.addEventListener('pingah:theme', draw);
 }
 
 /* ---------- DNS ---------- */
@@ -126,7 +127,7 @@ export function initDataCenters() {
       maxZoom: 8, attribution: '&copy; OpenStreetMap &copy; CARTO'
     }).addTo(map);
     REGIONS.forEach(r => {
-      markers[r.id] = L.circleMarker([r.lat, r.lng], { radius: 8, color: '#FF8A3D', weight: 1.5, fillColor: '#555', fillOpacity: .9 })
+      markers[r.id] = L.circleMarker([r.lat, r.lng], { radius: 8, color: getComputedStyle(document.documentElement).getPropertyValue('--acc').trim() || '#FF8A3D', weight: 1.5, fillColor: '#555', fillOpacity: .9 })
         .addTo(map).bindTooltip(r.name, { direction: 'top' });
     });
   };

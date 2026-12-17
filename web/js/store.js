@@ -13,7 +13,9 @@ export function saveResult(r) {
   if (sb) sb.from('speed_results').insert({ down_mbps: r.down, up_mbps: r.up, ping_ms: r.ping, jitter_ms: r.jitter }).then(() => {}, () => {});
 }
 
+// إعدادات الجلسة: في الذاكرة بس، تنمسح مع كل زيارة
+const mem = new Map();
 export const pref = {
-  get: (k, d) => safe(() => JSON.parse(localStorage.getItem('pingah.' + k)) ?? d, d),
-  set: (k, v) => safe(() => localStorage.setItem('pingah.' + k, JSON.stringify(v)))
+  get: (k, d) => (mem.has(k) ? mem.get(k) : d),
+  set: (k, v) => { mem.set(k, v); }
 };

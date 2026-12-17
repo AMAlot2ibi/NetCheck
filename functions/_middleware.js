@@ -43,42 +43,43 @@ async function putFails(env, ip, v) {
 
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-function page({ msg = '', locked = 0, status = 401 } = {}) {
-  const mins = Math.ceil(locked / 60);
+function page({ msg = '', status = 401 } = {}) {
   const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
 <title>بِنقة · دخول</title><link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Alexandria:wght@200;300;400;500&display=swap" rel="stylesheet">
 <style>
-*{box-sizing:border-box}html,body{margin:0;min-height:100vh;background:#000;color:#F5F5F5;font-family:Alexandria,system-ui,sans-serif}
+:root{--bg:#000;--fg:#F5F5F5;--muted:#A3A3A3;--acc:#FF8A3D;--a:255,138,61;--bad:#FF6B6B;--panel:rgba(0,0,0,.75)}
+:root[data-theme=sand]{--bg:#262523;--fg:#EDE6DA;--muted:#B3AA9C;--acc:#D8BD94;--a:216,189,148;--bad:#E39A8F;--panel:rgba(38,37,35,.8)}
+*{box-sizing:border-box}html,body{margin:0;min-height:100vh;background:var(--bg);color:var(--fg);font-family:Alexandria,system-ui,sans-serif}
 body{display:grid;place-items:center;padding:24px;overflow:hidden}
 .rings{position:fixed;width:min(110vmin,900px);aspect-ratio:1;opacity:.5;pointer-events:none}
-.rings i{position:absolute;border-radius:50%;border:1px solid rgba(255,138,61,.14);animation:br 4.8s ease-in-out infinite}
-.rings i:nth-child(1){inset:0}.rings i:nth-child(2){inset:7%;border-color:rgba(255,138,61,.24);animation-delay:.4s}
-.rings i:nth-child(3){inset:14%;border-color:rgba(255,138,61,.36);animation-delay:.8s}.rings i:nth-child(4){inset:21%;border:1.5px solid rgba(255,138,61,.6);background:rgba(255,138,61,.05);animation-delay:1.2s}
+.rings i{position:absolute;border-radius:50%;border:1px solid rgba(var(--a),.14);animation:br 4.8s ease-in-out infinite}
+.rings i:nth-child(1){inset:0}.rings i:nth-child(2){inset:7%;border-color:rgba(var(--a),.24);animation-delay:.4s}
+.rings i:nth-child(3){inset:14%;border-color:rgba(var(--a),.36);animation-delay:.8s}.rings i:nth-child(4){inset:21%;border:1.5px solid rgba(var(--a),.6);background:rgba(var(--a),.05);animation-delay:1.2s}
 @keyframes br{0%,100%{transform:scale(1);opacity:.6}50%{transform:scale(1.045);opacity:1}}
-form{position:relative;width:min(400px,100%);display:flex;flex-direction:column;gap:16px;padding:32px;border:1px solid rgba(255,255,255,.12);border-radius:28px;background:rgba(0,0,0,.75);backdrop-filter:blur(12px);animation:up .6s cubic-bezier(.22,1,.36,1)}
+form{position:relative;width:min(400px,100%);display:flex;flex-direction:column;gap:16px;padding:32px;border:1px solid rgba(255,255,255,.12);border-radius:28px;background:var(--panel);backdrop-filter:blur(12px);animation:up .6s cubic-bezier(.22,1,.36,1)}
 @keyframes up{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:none}}
 .brand{display:flex;align-items:center;gap:10px;font-size:20px;font-weight:500}
 h1{margin:0;font-weight:300;font-size:36px;line-height:1.2}
-label{display:flex;flex-direction:column;gap:6px;font-size:14px;color:#A3A3A3}
-input{font:inherit;font-size:17px;color:#fff;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.12);border-radius:14px;min-height:52px;padding:0 16px;direction:ltr}
-input:focus{outline:none;border-color:#FF8A3D}
-button{font:inherit;font-size:17px;font-weight:500;min-height:54px;border-radius:999px;border:1.5px solid #FF8A3D;background:rgba(255,138,61,.08);color:#FF8A3D;cursor:pointer}
-button:hover{background:rgba(255,138,61,.2)}button:disabled{opacity:.45;cursor:not-allowed}
-.msg{margin:0;font-size:14px;color:${locked ? '#FFCC4D' : '#FF6B6B'}}
-:focus-visible{outline:2px solid #FF8A3D;outline-offset:3px}
+label{display:flex;flex-direction:column;gap:6px;font-size:14px;color:var(--muted)}
+input{font:inherit;font-size:17px;color:var(--fg);background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.12);border-radius:14px;min-height:52px;padding:0 16px;direction:ltr}
+input:focus{outline:none;border-color:var(--acc)}
+button{font:inherit;font-size:17px;font-weight:500;min-height:54px;border-radius:999px;border:1.5px solid var(--acc);background:rgba(var(--a),.08);color:var(--acc);cursor:pointer}
+button:hover{background:rgba(var(--a),.2)}button:disabled{opacity:.45;cursor:not-allowed}
+.msg{margin:0;font-size:14px;color:var(--bad)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
-</style></head><body>
+</style><script>try{if(localStorage.getItem('pingah.theme')==='sand')document.documentElement.dataset.theme='sand'}catch(e){}</script></head><body>
 <div class="rings" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 <form method="post" action="/__login" autocomplete="on">
 <div class="brand"><img src="/assets/icon.svg" alt="" width="36" height="36"> بِنقة</div>
 <h1>الدخول للموقع</h1>
-<label>اسم المستخدم<input name="u" autocomplete="username" required ${locked ? 'disabled' : 'autofocus'}></label>
-<label>الرقم السري<input name="p" type="password" autocomplete="current-password" required ${locked ? 'disabled' : ''}></label>
+<label>اسم المستخدم<input name="u" autocomplete="username" required autofocus></label>
+<label>الرقم السري<input name="p" type="password" autocomplete="current-password" required></label>
 ${msg ? `<p class="msg" role="alert">${esc(msg)}</p>` : ''}
-<button type="submit" ${locked ? 'disabled' : ''}>${locked ? `انتظر ${mins} دقيقة` : 'دخول'}</button>
+<button type="submit">دخول</button>
 </form></body></html>`;
   return new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
 }
@@ -102,8 +103,10 @@ export async function onRequest(context) {
   if (url.pathname === '/__login' && request.method === 'POST') {
     const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
     const now = Math.floor(Date.now() / 1000);
+    const WRONG = 'اسم المستخدم أو الرقم السري غلط.';
     let f = await getFails(env, ip);
-    if (f.until > now) return page({ msg: 'محاولات كثيرة غلط. حاول مرة ثانية بعد انتهاء الوقت.', locked: f.until - now, status: 429 });
+    // موقوف: نرد بنفس رسالة الغلط بدون ما نوضح إنه موقوف أو كم باقي، وما نمدد الوقت
+    if (f.until > now) return page({ msg: WRONG });
     if (f.until && f.until <= now) f = { count: 0, until: 0 };
 
     const form = await request.formData().catch(() => null);
@@ -116,14 +119,8 @@ export async function onRequest(context) {
       return new Response(null, { status: 303, headers: { Location: '/', 'Set-Cookie': `${COOKIE}=${encodeURIComponent(val)}; Path=/; Max-Age=${SESSION_DAYS * 86400}; HttpOnly; Secure; SameSite=Lax` } });
     }
     f.count += 1;
-    if (f.count >= MAX_TRIES) {
-      f = { count: 0, until: now + LOCK_SECONDS };
-      await putFails(env, ip, f);
-      return page({ msg: '٣ محاولات غلط. انقفل الدخول ١٥ دقيقة.', locked: LOCK_SECONDS, status: 429 });
-    }
-    await putFails(env, ip, f);
-    const left = MAX_TRIES - f.count;
-    return page({ msg: `اسم المستخدم أو الرقم السري غلط. باقي لك ${left === 1 ? 'محاولة وحدة' : 'محاولتين'}.` });
+    await putFails(env, ip, f.count >= MAX_TRIES ? { count: 0, until: now + LOCK_SECONDS } : f);
+    return page({ msg: WRONG });
   }
 
   if (await validSession(request, env)) {
@@ -131,9 +128,6 @@ export async function onRequest(context) {
     return res;
   }
 
-  // صفحة الدخول (ولو كان مقفول نوضح الوقت المتبقي)
-  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-  const f = await getFails(env, ip); const now = Math.floor(Date.now() / 1000);
   if (url.pathname.startsWith('/api/')) return new Response('unauthorized', { status: 401 });
-  return page({ locked: f.until > now ? f.until - now : 0, msg: f.until > now ? 'محاولات كثيرة غلط. حاول بعد انتهاء الوقت.' : '' });
+  return page();
 }
