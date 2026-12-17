@@ -182,6 +182,31 @@ const handlers = {
   post: async ({ ip, path, body, json }) => { assertIP(ip); return post(ip, safePath(path), String(body ?? ''), { json: !!json }); }
 };
 
+/* ---------- سيرفرات FAST (Netflix): نطلب القائمة من جهاز المستخدم عشان تطلع الأقرب له ---------- */
+let fastToken = null;
+async function fastTokenGet(force) {
+  if (fastToken && !force) return fastToken;
+  const html = await (await fetch('https://fast.com/', { cache: 'no-store' })).text();
+  const js = html.match(/src="(\/app-[^"]+\.js)"/)?.[1];
+  if (!js) throw Object.assign(new Error('ما لقينا كود FAST'), { code: 'FAST' });
+  const code = await (await fetch('https://fast.com' + js)).text();
+  const t = code.match(/token:"([a-zA-Z0-9]+)"/)?.[1];
+  if (!t) throw Object.assign(new Error('ما لقينا مفتاح FAST'), { code: 'FAST' });
+  return (fastToken = t);
+}
+async function fastList(force) {
+  const r = await fetch(`https://api.fast.com/netflix/speedtest/v2?https=true&token=${await fastTokenGet(force)}&urlCount=5`, { cache: 'no-store' });
+  if (!r.ok) throw Object.assign(new Error('FAST ' + r.status), { code: 'FAST' });
+  return r.json();
+}
+handlers.fastTargets = async () => {
+  let j; try { j = await fastList(false); } catch { j = await fastList(true); }
+  return {
+    targets: (j.targets || []).map(t => ({ url: t.url, city: (t.location?.city || '').trim(), country: t.location?.country || '' })),
+    client: { city: j.client?.location?.city || '', country: j.client?.location?.country || '', isp: j.client?.isp || '' }
+  };
+};
+
 chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   const fn = handlers[msg?.cmd];
   if (!fn) { reply({ error: 'أمر غير معروف', code: 'BAD_CMD' }); return false; }

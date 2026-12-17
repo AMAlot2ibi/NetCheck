@@ -51,8 +51,14 @@ export function fastServer(t) {
     at: Date.now()
   };
 }
-/** أقرب سيرفرات Netflix (عن طريق دالة الموقع /api/fast) */
-export async function fastTargets() {
+/** مجموعة سيرفرات FAST: التنزيل والرفع يتوزعون عليها زي fast.com، والبنق على الأقرب */
+export function fastPool(list) {
+  let i = 0; const next = () => list[i++ % list.length];
+  return { kind: 'fast', city: list[0].city, host: list[0].host, size: list.length,
+    ping: () => list[0].ping(), down: () => next().down(), up: () => next().up() };
+}
+/** سيرفرات FAST عن طريق دالة الموقع (احتياط لما الإضافة مو موجودة: ممكن تطلع بعيدة) */
+export async function fastTargetsViaSite() {
   try { const r = await fetch('api/fast', { cache: 'no-store' }); const j = await r.json(); return j.targets || []; } catch { return []; }
 }
 

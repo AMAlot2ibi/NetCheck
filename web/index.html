@@ -86,29 +86,19 @@
     <section class="view" id="view-speed" data-view="speed" aria-labelledby="h-speed">
       <div class="hero">
         <div class="hero-text">
-          <p class="eyebrow rv"><i class="dot"></i><span id="srvLabel">Cloudflare · الأقرب لك</span></p>
+          <p class="eyebrow rv"><i class="dot"></i><span id="srvLabel">FAST · Netflix</span></p>
           <h1 id="h-speed" class="rv">فحص السرعة</h1>
           <p class="muted rv lead">التنزيل والرفع والبنق والتذبذب، من متصفحك مباشرة.</p>
           <div class="rv actions">
             <button class="btn primary big" id="speedStart" type="button">ابدأ الفحص</button>
             <button class="btn ghost" id="speedHistoryBtn" type="button">السجل</button>
           </div>
-          <div class="srv rv" id="srvPick">
-            <div class="chips" role="group" aria-label="مدينة السيرفر">
-              <button type="button" class="chip" data-city="fast" aria-pressed="true">FAST · Netflix</button>
-              <button type="button" class="chip" data-city="auto" aria-pressed="false">Cloudflare</button>
-              <button type="button" class="chip" data-city="riyadh" aria-pressed="false">الرياض</button>
-              <button type="button" class="chip" data-city="dammam" aria-pressed="false">الشرقية</button>
-              <button type="button" class="chip" data-city="jeddah" aria-pressed="false">جدة</button>
-            </div>
-            <div class="chips" id="srvList" aria-label="سيرفرات المدينة"></div>
-          </div>
           <p class="err" id="speedErr" role="alert" hidden></p>
         </div>
         <div class="gauge-col rv">
         <div class="gauge" aria-live="polite">
           <span class="ring r1"></span><span class="ring r2 br"></span><span class="ring r3 br"></span><span class="ring r4 core br"></span>
-          <svg class="arc" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="49" pathLength="100" id="speedArc"></circle></svg>
+          <svg class="arc" viewBox="0 0 100 100" aria-hidden="true"><circle class="track" cx="50" cy="50" r="49" pathLength="100"></circle><circle cx="50" cy="50" r="49" pathLength="100" id="speedArc"></circle></svg>
           <span class="orbit" id="speedOrbit"><i></i></span>
           <div class="gauge-c">
             <div class="big-num" id="speedNum">0</div>
@@ -127,7 +117,8 @@
       </div>
       <div class="pulse-bars rv" id="speedBars" aria-hidden="true"></div>
       <p class="muted small rv" id="speedBarsLbl">نبض البنق يظهر أثناء الفحص</p>
-      <p class="muted small rv" id="srvCredit">القياس عبر شبكة Cloudflare</p>
+      <p class="muted small rv" id="srvCredit">الاختبار على سيرفرات FAST.com من Netflix</p>
+      <p class="muted small rv" id="srvHint" hidden>عشان تطلع لك نفس سيرفرات fast.com القريبة (الرياض مثلاً) ثبّت أو حدّث <a href="#router">إضافة بِنقة</a>.</p>
       <div class="history" id="speedHistory" hidden></div>
     </section>
 
