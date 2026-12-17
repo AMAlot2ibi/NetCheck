@@ -1,0 +1,10 @@
+name: Ookla probe
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: cd tools && npm init -y >/dev/null && npm i ws@8 >/dev/null && node ookla-probe.mjs speedtest.saudi.net.sa:8080 ryd.myspeed.net.sa.prod.hosts.ooklaserver.net:8080 speedtest-riyadhnew.sa.zain.com.prod.hosts.ooklaserver.net:8080
