@@ -162,7 +162,7 @@ export function initDataCenters() {
     if (measured && !Object.values(res).includes(undefined)) {
       const far = rows.filter(r => r.ms != null && r.ms > PING_LIMIT).length;
       const dead = rows.filter(r => r.ms == null).map(r => r.name);
-      note.textContent = [far ? `أخفينا ${far} سيرفر بنقها فوق ${PING_LIMIT}ms.` : '', dead.length ? `ما ردّ: ${dead.join('، ')}.` : ''].filter(Boolean).join(' ');
+      note.textContent = [far ? `أخفينا ${far} سيرفر بنقها فوق ${PING_LIMIT}ms.` : '', dead.length ? `ما ردّ: ${dead.join('، ')}.` : '', dead.includes('البحرين') ? 'منطقة AWS البحرين متضررة ومتوقفة من مارس 2026، فما ترد على أحد.' : ''].filter(Boolean).join(' ');
     } else note.textContent = measured ? 'نقيس...' : `بعد القياس نعرض بس السيرفرات اللي بنقها ${PING_LIMIT}ms أو أقل.`;
   };
   document.addEventListener('pingah:view', (e) => { if (e.detail === 'map') ensureMap().then(() => render(last)); });
