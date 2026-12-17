@@ -87,8 +87,9 @@ export async function onRequest(context) {
   const { request, env, next } = context;
   const url = new URL(request.url);
 
-  // أيقونة صفحة الدخول بس متاحة بدون دخول
+  // أيقونة صفحة الدخول بس متاحة بدون دخول، ومحركات البحث ممنوعة
   if (url.pathname === '/assets/icon.svg') return next();
+  if (url.pathname === '/robots.txt') return new Response('User-agent: *\nDisallow: /\n', { headers: { 'content-type': 'text/plain' } });
 
   if (!env.SITE_USER || !env.SITE_PASS) {
     return page({ msg: 'الموقع مقفل: بيانات الدخول ما انضبطت بعد.', status: 503 });
