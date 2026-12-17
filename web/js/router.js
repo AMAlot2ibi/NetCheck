@@ -40,5 +40,21 @@ export async function initRouter() {
     return;
   }
   const { mountRouterTools } = await import('./router-tools.js');
+  const upd = document.createElement('div'); upd.hidden = true; root.before(upd);
+  const showUpd = (st) => {
+    upd.hidden = !st.outdated;
+    if (st.outdated) upd.innerHTML = `
+      <div class="card" style="border-color:rgba(var(--acc-rgb),.45);margin-bottom:var(--s3)">
+        <h2 style="margin:0;font-weight:300;font-size:24px">فيه تحديث للإضافة <span class="muted small" dir="ltr">${st.current} ← ${st.latest}</span></h2>
+        <ol class="muted" style="margin:0;padding-inline-start:20px;line-height:2">
+          <li>حمّل النسخة الجديدة وفكّ الضغط <b>فوق نفس مجلد الإضافة القديم</b> (استبدل الملفات).</li>
+          <li>افتح <code dir="ltr">chrome://extensions</code> أو <code dir="ltr">edge://extensions</code> واضغط زر التحديث ↻ على بطاقة بِنقة.</li>
+          <li>ارجع لهالصفحة، والتنبيه يختفي لحاله.</li>
+        </ol>
+        <div class="actions"><a class="btn primary" href="pingah-extension.zip" download>حمّل التحديث</a></div>
+      </div>`;
+  };
+  document.addEventListener('pingah:ext', (e) => showUpd(e.detail));
+  if (window.__pingahExt) showUpd(window.__pingahExt); // لو الفحص خلص قبل ما نوصل هنا
   mountRouterTools(root, info);
 }

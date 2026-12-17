@@ -19,5 +19,7 @@ if (cd /tmp && rm -rf package leaflet-*.tgz && npm pack leaflet@1.9.4 --silent >
 else
   echo "leaflet: npm غير متاح، الموقع بيستخدم الـ CDN الاحتياطي"
 fi
+# آخر إصدار للإضافة (الموقع يقارنه بالإضافة المركّبة ويطلع تنبيه التحديث)
+python3 -c "import json;print(json.dumps({'version':json.load(open('extension/manifest.json'))['version']}))" > _site/ext-version.json
 touch _site/.nojekyll
 echo "built _site"
