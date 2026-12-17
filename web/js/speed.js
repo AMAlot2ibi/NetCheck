@@ -1,4 +1,4 @@
-import { PING_LIMIT, cfMeta, download, upload, median, jitterOf, sleep, CLOUDFLARE, fastServer, fastPool, fastTargetsViaSite } from './net.js';
+import { PING_LIMIT, cfMeta, download, upload, median, jitterOf, sleep, CLOUDFLARE, fastServer, fastPool, fastTargetsViaSite, ooklaServer, speedtestServers } from './net.js';
 import { ext } from './router.js';
 import { SmoothNumber, fmtSpeed } from './motion.js';
 import { saveResult, loadResults } from './store.js';
@@ -25,9 +25,13 @@ export function initSpeed() {
   const credit = () => {
     $('srvCredit').innerHTML = server.kind === 'fast'
       ? `الاختبار على سيرفرات <b>FAST.com</b> من Netflix (${fcity(server.city)}). FAST.com وNetflix علامات تجارية لشركة Netflix وجميع الحقوق لهم، وبِنقة موقع شخصي غير تابع لهم.`
-      : 'القياس عبر شبكة Cloudflare' + (via === 'cf' ? ' (سيرفرات FAST ما كانت قريبة كفاية هالمرة).' : '');
-    $('srvHint').hidden = !(via === 'site' || via === 'cf'); // الإضافة ما ساعدت: نقترح تثبيتها/تحديثها
-    $('srvLabel').textContent = server.kind === 'fast' ? `FAST · Netflix · ${fcity(server.city)}` : 'FAST · Netflix';
+      : server.kind === 'ookla'
+        ? `الاختبار على سيرفر <b>Speedtest® by Ookla</b> · ${server.sponsor} (${fcity(server.name)}). Speedtest علامة تجارية لشركة Ookla وجميع الحقوق لهم.`
+        : 'القياس عبر شبكة Cloudflare.';
+    $('srvHint').hidden = !via || via === 'ext'; // الإضافة ما ساعدت: نقترح تثبيتها/تحديثها
+    $('srvLabel').textContent = server.kind === 'fast' ? `FAST · Netflix · ${fcity(server.city)}`
+      : server.kind === 'ookla' ? `Speedtest · ${server.sponsor.split(/[(-]/)[0].trim()} · ${fcity(server.name)}`
+      : via ? 'Cloudflare' : 'FAST · Netflix';
   };
   credit();
 
@@ -43,7 +47,17 @@ export function initSpeed() {
       return { o, ms: v.length ? Math.min(...v) : null };
     }));
     const ok = scored.filter(x => x.ms != null && x.ms <= PING_LIMIT).sort((a, b) => a.ms - b.ms);
-    if (!ok.length) { via = 'cf'; return CLOUDFLARE; }
+    if (!ok.length) {
+      // بدون الإضافة (مثلاً من الجوال): سيرفرات Speedtest في الرياض اللي تسمح للمتصفح، وإلا Cloudflare
+      const sts = await speedtestServers('riyadh');
+      const sc = await Promise.all(sts.slice(0, 12).map(async x => {
+        const o = ooklaServer(x); await o.ping(); const v = [await o.ping(), await o.ping()].filter(n => n != null);
+        return { o, ms: v.length ? Math.min(...v) : null };
+      }));
+      const best = sc.filter(x => x.ms != null && x.ms <= PING_LIMIT).sort((a, b) => a.ms - b.ms)[0];
+      if (best) { via = 'ookla'; return best.o; }
+      via = 'cf'; return CLOUDFLARE;
+    }
     // التنزيل يتوزع على السيرفرات القريبة (ما تبعد عن الأقرب بأكثر من 25ms) زي fast.com
     return fastPool(ok.filter(x => x.ms <= ok[0].ms + 25).map(x => x.o));
   };
@@ -125,7 +139,7 @@ export function initSpeed() {
       // النتيجة: التنزيل يرجع للدائرة الكبيرة بهدوء، والدائرة مكتملة
       setPhase('ميقابت/ث تنزيل · خلص الفحص');
       big.format = fmtSpeed(false); big.set(down);
-      saveResult({ at: Date.now(), down, up, ping, jitter: jit, server: server.kind === 'fast' ? `FAST (Netflix) · ${fcity(server.city)}` : 'Cloudflare' });
+      saveResult({ at: Date.now(), down, up, ping, jitter: jit, server: server.kind === 'fast' ? `FAST (Netflix) · ${fcity(server.city)}` : server.kind === 'ookla' ? `Speedtest · ${server.sponsor} · ${fcity(server.name)}` : 'Cloudflare' });
       renderHistory();
     } catch (e) {
       clearProg();
