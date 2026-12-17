@@ -3,7 +3,7 @@ name: Deploy to Cloudflare
 on:
   push:
     branches: [main]
-    paths: ['web/**', 'functions/**', 'docs/**', 'extension/**', 'build-site.sh', 'wrangler.jsonc', '.github/workflows/cloudflare.yml']
+    paths: ['web/**', 'functions/**', 'docs/**', 'extension/**', 'redirect/**', 'build-site.sh', 'wrangler.jsonc', '.github/workflows/cloudflare.yml']
   workflow_dispatch:
 
 concurrency:
@@ -24,14 +24,37 @@ jobs:
           node-version: 22
       - name: Build site
         run: bash build-site.sh
-      # الرابط القصير: pingah.pages.dev
-      - name: Deploy to Pages
+
+      - name: Ensure KV namespace for login attempts
         if: ${{ env.HAS_TOKEN == 'true' }}
         run: |
-          npx --yes wrangler@4 pages project create pingah --production-branch main 2>&1 | tail -5 || true
-          npx --yes wrangler@4 pages deploy _site --project-name pingah --branch main --commit-dirty=true
-      # النسخة القديمة على workers.dev تبقى شغالة
-      - name: Deploy to Workers
+          list() { npx --yes wrangler@4 kv namespace list 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const a=JSON.parse(s.slice(s.indexOf("[")));const n=a.find(x=>x.title==="pingah-auth"||x.title.endsWith("pingah-auth"));process.stdout.write(n?n.id:"")}catch{}})'; }
+          ID=$(list)
+          if [ -z "$ID" ]; then (cd /tmp && npx --yes wrangler@4 kv namespace create pingah-auth >/dev/null 2>&1 || true); ID=$(list); fi
+          if [ -z "$ID" ]; then echo "::error::Could not create KV namespace"; exit 1; fi
+          sed -i "s/__KV_ID__/$ID/" wrangler.jsonc
+          echo "KV ready"
+
+      - name: Set login credentials (from GitHub secrets)
+        if: ${{ env.HAS_TOKEN == 'true' }}
+        env:
+          SITE_USER: ${{ secrets.SITE_USER }}
+          SITE_PASS: ${{ secrets.SITE_PASS }}
+        run: |
+          npx --yes wrangler@4 pages project create pingah --production-branch main >/dev/null 2>&1 || true
+          if [ -n "$SITE_USER" ] && [ -n "$SITE_PASS" ]; then
+            printf '%s' "$SITE_USER" | npx --yes wrangler@4 pages secret put SITE_USER --project-name pingah
+            printf '%s' "$SITE_PASS" | npx --yes wrangler@4 pages secret put SITE_PASS --project-name pingah
+          else
+            echo "::warning::SITE_USER / SITE_PASS not set — the site stays locked for everyone"
+          fi
+
+      - name: Deploy to Pages (pingah.pages.dev)
+        if: ${{ env.HAS_TOKEN == 'true' }}
+        run: npx --yes wrangler@4 pages deploy _site --project-name pingah --branch main --commit-dirty=true
+
+      - name: Old workers.dev link → redirect to the locked site
         if: ${{ env.HAS_TOKEN == 'true' }}
         continue-on-error: true
+        working-directory: redirect
         run: npx --yes wrangler@4 deploy

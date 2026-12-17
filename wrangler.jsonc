@@ -1,9 +1,8 @@
 {
-  // بِنقة: موقع ثابت على Cloudflare Workers (الملفات تنبني في _site عن طريق build-site.sh)
+  // بِنقة على Cloudflare Pages (الملفات تنبني في _site عن طريق build-site.sh)
   "name": "pingah",
-  "account_id": "c2250e238b9036b77840b44d38463032",
+  "pages_build_output_dir": "./_site",
   "compatibility_date": "2026-12-01",
-  "assets": {
-    "directory": "./_site"
-  }
+  // عدّاد محاولات الدخول الغلط (المعرّف يتعبّى وقت النشر)
+  "kv_namespaces": [{ "binding": "AUTH_KV", "id": "__KV_ID__" }]
 }

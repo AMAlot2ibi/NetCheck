@@ -1,0 +1,6 @@
+{
+  // الرابط القديم pingah.<subdomain>.workers.dev يحوّل للموقع المقفول على pages.dev
+  "name": "pingah",
+  "main": "index.js",
+  "compatibility_date": "2026-12-01"
+}

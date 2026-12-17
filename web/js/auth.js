@@ -103,5 +103,5 @@ export async function initAuth(onSignedIn) {
 
 export async function signOut() {
   if (supabase) await supabase.auth.signOut();
-  location.reload();
+  location.href = '/__logout';
 }
