@@ -1,5 +1,5 @@
 // البنق تحت الضغط + مراقبة البنق + DNS + مراكز البيانات
-import { cfPing, awsPing, backgroundLoad, median, sleep, DNS_PROVIDERS, dnsTest, REGIONS, regionPing } from './net.js';
+import { cfPing, awsPing, backgroundLoad, median, sleep, DNS_PROVIDERS, dnsTest, REGIONS, regionPing, PING_LIMIT } from './net.js';
 import { SmoothNumber } from './motion.js';
 import { pref } from './store.js';
 
@@ -119,31 +119,60 @@ export function initDNS() {
 /* ---------- مراكز البيانات ---------- */
 export function initDataCenters() {
   let map = null; const markers = {};
-  const color = (v) => (v == null ? '#555' : v < 50 ? '#5BD68A' : v < 100 ? '#FFCC4D' : '#FF6B6B');
-  const ensureMap = () => {
-    if (map || !window.L) return;
-    map = L.map('dcMap', { zoomControl: true, attributionControl: true }).setView([30, 40], 3);
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-      maxZoom: 8, attribution: '&copy; OpenStreetMap &copy; CARTO'
-    }).addTo(map);
+  const box = $('dcMap'); const view = box.closest('.view');
+  const color = (v) => (v == null ? '#777' : v < 50 ? '#9CCB9A' : v < 80 ? '#E8C77A' : '#E39A8F');
+  const acc = () => getComputedStyle(document.documentElement).getPropertyValue('--acc').trim() || '#D8BD94';
+  const waitLeaflet = async () => { for (let i = 0; i < 60 && !window.L; i++) await sleep(100); return !!window.L; };
+  const visible = async () => { for (let i = 0; i < 40 && (view.hidden || !box.offsetWidth); i++) await sleep(50); };
+  let building = null;
+  const ensureMap = () => building ||= (async () => {
+    if (!(await waitLeaflet())) { box.innerHTML = '<p class="muted small map-msg">ما قدرنا نحمّل الخريطة. حدّث الصفحة وجرّب مرة ثانية.</p>'; building = null; return; }
+    await visible(); // الخريطة لازم تنبني وهي ظاهرة، وإلا تطلع فاضية
+    map = L.map(box, { zoomControl: true, attributionControl: true, worldCopyJump: true }).setView([33, 35], 3);
+    const carto = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom: 8, subdomains: 'abcd', attribution: '&copy; OpenStreetMap &copy; CARTO' });
+    let fails = 0, switched = false;
+    carto.on('tileerror', () => { // لو خرائط CARTO محجوبة نحوّل لخرائط OpenStreetMap
+      if (++fails < 4 || switched) return; switched = true; map.removeLayer(carto);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 8, className: 'osm-dark', attribution: '&copy; OpenStreetMap' }).addTo(map);
+    });
+    carto.addTo(map);
     REGIONS.forEach(r => {
-      markers[r.id] = L.circleMarker([r.lat, r.lng], { radius: 8, color: getComputedStyle(document.documentElement).getPropertyValue('--acc').trim() || '#FF8A3D', weight: 1.5, fillColor: '#555', fillOpacity: .9 })
+      markers[r.id] = L.circleMarker([r.lat, r.lng], { radius: 8, color: acc(), weight: 1.5, fillColor: '#777', fillOpacity: .9 })
         .addTo(map).bindTooltip(r.name, { direction: 'top' });
     });
-  };
-  const list = $('dcList');
+    new ResizeObserver(() => map.invalidateSize()).observe(box);
+    setTimeout(() => map.invalidateSize(), 400);
+  })();
+  const list = $('dcList'); const note = $('dcNote');
+  let measured = false;
   const render = (res) => {
-    const rows = REGIONS.map(r => ({ ...r, ms: res[r.id] })).sort((a, b) => (a.ms ?? 1e9) - (b.ms ?? 1e9));
-    list.innerHTML = rows.map(r => `<li><span>${r.name} <span class="muted small" dir="ltr">${r.id}</span></span><span class="ms" style="color:${r.ms != null ? color(r.ms) : 'var(--muted)'}">${r.ms === undefined ? '...' : ms(r.ms)}</span></li>`).join('');
-    rows.forEach(r => markers[r.id]?.setStyle({ fillColor: color(r.ms) }).setTooltipContent(`${r.name} · ${ms(r.ms)}`));
+    const rows = REGIONS.map(r => ({ ...r, ms: res[r.id] }));
+    // قبل القياس نعرض الكل، بعده نعرض بس اللي ≤ 100ms
+    const show = measured ? rows.filter(r => r.ms === undefined || (r.ms != null && r.ms <= PING_LIMIT)) : rows;
+    show.sort((a, b) => (a.ms ?? 1e9) - (b.ms ?? 1e9));
+    list.innerHTML = show.map(r => `<li><span>${r.name} <span class="muted small" dir="ltr">${r.id}</span></span><span class="ms" style="color:${r.ms != null ? color(r.ms) : 'var(--muted)'}">${r.ms === undefined ? '...' : ms(r.ms)}</span></li>`).join('')
+      || '<li><span class="muted">ما في سيرفر بنقه 100ms أو أقل الحين.</span></li>';
+    rows.forEach(r => {
+      const m = markers[r.id]; if (!m) return;
+      const hide = measured && r.ms !== undefined && (r.ms == null || r.ms > PING_LIMIT);
+      if (hide) { if (map?.hasLayer(m)) map.removeLayer(m); return; }
+      if (map && !map.hasLayer(m)) m.addTo(map);
+      m.setStyle({ fillColor: color(r.ms) }).setTooltipContent(`${r.name} · ${ms(r.ms)}`);
+    });
+    if (measured && !Object.values(res).includes(undefined)) {
+      const far = rows.filter(r => r.ms != null && r.ms > PING_LIMIT).length;
+      const dead = rows.filter(r => r.ms == null).map(r => r.name);
+      note.textContent = [far ? `أخفينا ${far} سيرفر بنقها فوق ${PING_LIMIT}ms.` : '', dead.length ? `ما ردّ: ${dead.join('، ')}.` : ''].filter(Boolean).join(' ');
+    } else note.textContent = measured ? 'نقيس...' : `بعد القياس نعرض بس السيرفرات اللي بنقها ${PING_LIMIT}ms أو أقل.`;
   };
-  document.addEventListener('pingah:view', (e) => { if (e.detail === 'map') { ensureMap(); setTimeout(() => map?.invalidateSize(), 350); } });
+  document.addEventListener('pingah:view', (e) => { if (e.detail === 'map') ensureMap().then(() => render(last)); });
   const btn = $('mapStart');
-  render(Object.fromEntries(REGIONS.map(r => [r.id, null])));
+  let last = Object.fromEntries(REGIONS.map(r => [r.id, null]));
+  render(last);
   btn.addEventListener('click', async () => {
-    ensureMap(); btn.disabled = true; const res = {};
-    REGIONS.forEach(r => (res[r.id] = undefined)); render(res);
+    ensureMap(); btn.disabled = true; measured = true; const res = {};
+    REGIONS.forEach(r => (res[r.id] = undefined)); last = res; render(res);
     await Promise.all(REGIONS.map(async r => { res[r.id] = await regionPing(r.id); render(res); }));
-    btn.disabled = false; btn.textContent = 'أعد القياس';
+    render(res); btn.disabled = false; btn.textContent = 'أعد القياس';
   });
 }

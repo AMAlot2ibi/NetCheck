@@ -144,7 +144,10 @@ main{max-width:1200px;margin:0 auto;padding:var(--s5) 24px 96px;outline:none;ove
 /* الخريطة */
 .map-wrap{display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:var(--s3)}
 .map{height:460px;border-radius:var(--r);border:1px solid var(--line);background:var(--surface)}
-.leaflet-container{background:var(--surface);font-family:inherit}
+.leaflet-container{background:#1d1c1a;font-family:inherit}
+.osm-dark{filter:invert(1) hue-rotate(180deg) brightness(.8) saturate(.4)}
+.map-msg{padding:24px;text-align:center}
+.dc-side{display:flex;flex-direction:column;gap:8px;min-width:0}
 @media (max-width:860px){.map-wrap{grid-template-columns:1fr}.map{height:340px}}
 
 /* الراوتر */

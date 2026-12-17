@@ -12,5 +12,12 @@ with zipfile.ZipFile('_site/pingah-extension.zip', 'w', zipfile.ZIP_DEFLATED) as
             p = os.path.join(root, f)
             z.write(p, os.path.relpath(p, 'extension'))
 PY
+# مكتبة الخريطة Leaflet: ننسخها داخل الموقع عشان ما تعتمد على CDN خارجي
+mkdir -p _site/vendor/leaflet
+if (cd /tmp && rm -rf package leaflet-*.tgz && npm pack leaflet@1.9.4 --silent >/dev/null 2>&1 && tar xzf leaflet-1.9.4.tgz); then
+  cp -r /tmp/package/dist/. _site/vendor/leaflet/ && echo "leaflet vendored"
+else
+  echo "leaflet: npm غير متاح، الموقع بيستخدم الـ CDN الاحتياطي"
+fi
 touch _site/.nojekyll
 echo "built _site"

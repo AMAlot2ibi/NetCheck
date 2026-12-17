@@ -1,4 +1,4 @@
-import { cfMeta, download, upload, median, jitterOf, sleep, CLOUDFLARE, ooklaServer, speedtestServers, fastServer, fastTargets } from './net.js';
+import { PING_LIMIT, cfMeta, download, upload, median, jitterOf, sleep, CLOUDFLARE, ooklaServer, speedtestServers, fastServer, fastTargets } from './net.js';
 import { pref } from './store.js';
 import { SmoothNumber, fmtSpeed } from './motion.js';
 import { saveResult, loadResults } from './store.js';
@@ -47,7 +47,7 @@ export function initSpeed() {
       await o.ping(); const a = await o.ping(); const b2 = await o.ping();
       const v = [a, b2].filter(n => n != null); return { o, ms: v.length ? Math.min(...v) : null };
     }));
-    return scored.filter(x => x.ms != null).sort((a, b) => a.ms - b.ms);
+    return scored.filter(x => x.ms != null && x.ms <= PING_LIMIT).sort((a, b) => a.ms - b.ms); // نعرض بس اللي بنقها 100ms أو أقل
   };
   const fill = (ok, label) => {
     list.innerHTML = ok.map(x => `<button type="button" class="chip" data-host="${x.o.host}" aria-pressed="false">${label(x.o)} <small>${Math.round(x.ms)} ms</small></button>`).join('');
@@ -67,7 +67,7 @@ export function initSpeed() {
       if (!objs.length) { list.innerHTML = '<span class="muted small">سيرفرات FAST ما ردّت الحين. نقيس على Cloudflare.</span>'; pickServer(null); return; }
       list.innerHTML = '<span class="muted small">نختار الأسرع...</span>';
       const ok = await rank(objs); if (my !== seq) return;
-      if (!ok.length) { list.innerHTML = '<span class="muted small">سيرفرات FAST ما ردّت من المتصفح. نقيس على Cloudflare.</span>'; pickServer(null); return; }
+      if (!ok.length) { list.innerHTML = '<span class="muted small">ما في سيرفر FAST بنقه 100ms أو أقل الحين. نقيس على Cloudflare.</span>'; pickServer(null); return; }
       fill(ok, o => `Netflix · ${fcity(o.city)}`);
       return;
     }
@@ -76,7 +76,7 @@ export function initSpeed() {
     if (!servers.length) { list.innerHTML = '<span class="muted small">ما لقينا سيرفرات في هالمدينة الحين. جرّب مدينة ثانية.</span>'; pickServer(null); return; }
     list.innerHTML = '<span class="muted small">نختار الأسرع...</span>';
     const ok = await rank(servers.slice(0, 12).map(ooklaServer)); if (my !== seq) return;
-    if (!ok.length) { list.innerHTML = '<span class="muted small">سيرفرات هالمدينة ما ردّت من المتصفح. جرّب مدينة ثانية أو "تلقائي".</span>'; pickServer(null); return; }
+    if (!ok.length) { list.innerHTML = '<span class="muted small">ما في سيرفر في هالمدينة بنقه 100ms أو أقل يرد من المتصفح. جرّب مدينة ثانية أو Cloudflare.</span>'; pickServer(null); return; }
     fill(ok, o => `${short(o.sponsor)} · ${AR_CITY[o.name] || o.name}`);
   };
   cityChips.forEach(c => c.onclick = () => { if (!running) showCity(c.dataset.city); });

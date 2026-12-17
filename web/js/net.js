@@ -164,13 +164,17 @@ export async function dnsTest(p) {
   return { ...p, ms: median(xs) };
 }
 
-// مناطق AWS القريبة من الخليج + أشهر مناطق سيرفرات الألعاب
+// مناطق AWS القريبة من الخليج + أشهر مناطق سيرفرات الألعاب (نعرض بس اللي بنقها 100ms أو أقل)
 export const REGIONS = [
   { id: 'me-south-1', name: 'البحرين', lat: 26.07, lng: 50.56 },
   { id: 'me-central-1', name: 'الإمارات', lat: 24.45, lng: 54.38 },
   { id: 'ap-south-1', name: 'مومباي', lat: 19.07, lng: 72.88 },
+  { id: 'ap-south-2', name: 'حيدر أباد', lat: 17.39, lng: 78.49 },
   { id: 'eu-central-1', name: 'فرانكفورت', lat: 50.11, lng: 8.68 },
+  { id: 'eu-central-2', name: 'زيورخ', lat: 47.37, lng: 8.54 },
   { id: 'eu-south-1', name: 'ميلان', lat: 45.46, lng: 9.19 },
+  { id: 'eu-south-2', name: 'إسبانيا', lat: 41.65, lng: -0.88 },
+  { id: 'eu-west-3', name: 'باريس', lat: 48.86, lng: 2.35 },
   { id: 'eu-west-2', name: 'لندن', lat: 51.51, lng: -0.13 },
   { id: 'eu-west-1', name: 'أيرلندا', lat: 53.35, lng: -6.26 },
   { id: 'eu-north-1', name: 'ستوكهولم', lat: 59.33, lng: 18.06 },
@@ -178,10 +182,17 @@ export const REGIONS = [
   { id: 'ap-southeast-1', name: 'سنغافورة', lat: 1.35, lng: 103.82 },
   { id: 'us-east-1', name: 'فرجينيا', lat: 38.9, lng: -77.4 }
 ];
+export const PING_LIMIT = 100;
 
+const REGION_HOSTS = (id) => [`https://dynamodb.${id}.amazonaws.com/ping`, `https://ec2.${id}.amazonaws.com/ping`, `https://s3.${id}.amazonaws.com/`];
+const okHost = {};
 export async function regionPing(id, n = 4) {
-  await awsPing(id); // تسخين: أول طلب فيه مصافحة TLS
+  // نختار أول عنوان يرد (التسخين فيه مصافحة TLS)، وبعدها نقيس عليه
+  let url = okHost[id];
+  if (!url) for (const u of REGION_HOSTS(id)) { if ((await timedFetch(u, { mode: 'no-cors' })) != null) { url = okHost[id] = u; break; } }
+  if (!url) return null;
+  await timedFetch(url, { mode: 'no-cors' });
   const xs = [];
-  for (let i = 0; i < n; i++) { const v = await awsPing(id); if (v != null) xs.push(v); }
+  for (let i = 0; i < n; i++) { const v = await timedFetch(url, { mode: 'no-cors' }); if (v != null) xs.push(v); }
   return xs.length ? Math.min(...xs) : null;
 }
