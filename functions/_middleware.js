@@ -45,7 +45,6 @@ input:focus{outline:none;border-color:var(--acc)}
 button{font:inherit;font-size:17px;font-weight:500;min-height:54px;border-radius:999px;border:1.5px solid var(--acc);background:rgba(var(--a),.08);color:var(--acc);cursor:pointer}
 button:hover{background:rgba(var(--a),.2)}button:disabled{opacity:.45;cursor:not-allowed}
 .msg{margin:0;font-size:14px;color:var(--bad)}
-.note{margin:0;font-size:12px;line-height:1.6;color:var(--muted);text-align:center}
 :focus-visible{outline:2px solid var(--acc);outline-offset:3px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style></head><body>
@@ -58,7 +57,6 @@ button:hover{background:rgba(var(--a),.2)}button:disabled{opacity:.45;cursor:not
 <label>الرقم السري<input name="p" type="password" autocomplete="current-password" required></label>
 ${msg ? `<p class="msg" role="alert">${esc(msg)}</p>` : ''}
 <button type="submit">دخول</button>
-<p class="note">لأمان الموقع، يتسجّل وقت الدخول والخروج ونوع الجهاز والمدينة، وينحذف بعد ٣٠ يوم.</p>
 </form></body></html>`;
   return new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
 }
