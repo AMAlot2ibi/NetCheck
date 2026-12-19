@@ -1,36 +1,11 @@
 // قفل موقع بِنقة: يوزر ورقم سري، و٣ محاولات غلط = إيقاف ١٥ دقيقة (من نفس الجهاز/الشبكة)
-// بيانات الدخول من متغيرات سرية في Cloudflare: SITE_USER و SITE_PASS
-// عدّاد المحاولات في Workers KV (AUTH_KV)
+// المدير من المتغيرات السرية SITE_USER و SITE_PASS، وباقي المستخدمين ينشئهم المدير من لوحة التحكم
+// عدّاد المحاولات والحسابات والسجل في Workers KV (AUTH_KV)
 
-const COOKIE = 'pg_s';
-const SESSION_DAYS = 7;
+import { COOKIE, SESSION_DAYS, checkLogin, makeSession, readSession, logEvent } from '../lib/auth.js';
+
 const MAX_TRIES = 3;
 const LOCK_SECONDS = 15 * 60;
-
-const enc = new TextEncoder();
-const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-
-async function hmac(key, msg) {
-  const k = await crypto.subtle.importKey('raw', enc.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  return b64url(await crypto.subtle.sign('HMAC', k, enc.encode(msg)));
-}
-async function sameText(a, b) {
-  // مقارنة بزمن ثابت: نقارن بصمتين بنفس الطول
-  const [x, y] = await Promise.all([crypto.subtle.digest('SHA-256', enc.encode(a)), crypto.subtle.digest('SHA-256', enc.encode(b))]);
-  const p = new Uint8Array(x), q = new Uint8Array(y); let d = 0;
-  for (let i = 0; i < p.length; i++) d |= p[i] ^ q[i];
-  return d === 0;
-}
-const sessionKey = (env) => `pingah-session|${env.SITE_USER}|${env.SITE_PASS}`;
-
-async function validSession(request, env) {
-  const c = request.headers.get('Cookie') || '';
-  const m = new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`).exec(c);
-  if (!m) return false;
-  const [exp, sig] = decodeURIComponent(m[1]).split('.');
-  if (!exp || !sig || Date.now() / 1000 > +exp) return false;
-  return sameText(sig, await hmac(sessionKey(env), exp));
-}
 
 async function getFails(env, ip) {
   if (!env.AUTH_KV) return { count: 0, until: 0 };
@@ -70,6 +45,7 @@ input:focus{outline:none;border-color:var(--acc)}
 button{font:inherit;font-size:17px;font-weight:500;min-height:54px;border-radius:999px;border:1.5px solid var(--acc);background:rgba(var(--a),.08);color:var(--acc);cursor:pointer}
 button:hover{background:rgba(var(--a),.2)}button:disabled{opacity:.45;cursor:not-allowed}
 .msg{margin:0;font-size:14px;color:var(--bad)}
+.note{margin:0;font-size:12px;line-height:1.6;color:var(--muted);text-align:center}
 :focus-visible{outline:2px solid var(--acc);outline-offset:3px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style></head><body>
@@ -82,6 +58,7 @@ button:hover{background:rgba(var(--a),.2)}button:disabled{opacity:.45;cursor:not
 <label>الرقم السري<input name="p" type="password" autocomplete="current-password" required></label>
 ${msg ? `<p class="msg" role="alert">${esc(msg)}</p>` : ''}
 <button type="submit">دخول</button>
+<p class="note">لأمان الموقع، يتسجّل وقت الدخول والخروج ونوع الجهاز والمدينة، وينحذف بعد ٣٠ يوم.</p>
 </form></body></html>`;
   return new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
 }
@@ -99,6 +76,8 @@ export async function onRequest(context) {
   }
 
   if (url.pathname === '/__logout') {
+    const who = await readSession(request, env);
+    if (who) context.waitUntil(logEvent(env, request, { type: 'logout', u: who.name }));
     return new Response(null, { status: 302, headers: { Location: '/', 'Set-Cookie': `${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax` } });
   }
 
@@ -112,22 +91,25 @@ export async function onRequest(context) {
     if (f.until && f.until <= now) f = { count: 0, until: 0 };
 
     const form = await request.formData().catch(() => null);
-    const u = String(form?.get('u') || '').trim(), p = String(form?.get('p') || '');
-    const ok = (await sameText(u, env.SITE_USER)) & (await sameText(p, env.SITE_PASS));
-    if (ok) {
+    const u = String(form?.get('u') || '').trim().slice(0, 64), p = String(form?.get('p') || '').slice(0, 256);
+    const who = await checkLogin(env, u, p);
+    if (who) {
       await putFails(env, ip, { count: 0, until: 0 });
-      const exp = String(now + SESSION_DAYS * 86400);
-      const val = `${exp}.${await hmac(sessionKey(env), exp)}`;
+      context.waitUntil(logEvent(env, request, { type: 'login', u: who.name }));
+      const val = await makeSession(env, who);
       return new Response(null, { status: 303, headers: { Location: '/', 'Set-Cookie': `${COOKIE}=${encodeURIComponent(val)}; Path=/; Max-Age=${SESSION_DAYS * 86400}; HttpOnly; Secure; SameSite=Lax` } });
     }
     f.count += 1;
-    await putFails(env, ip, f.count >= MAX_TRIES ? { count: 0, until: now + LOCK_SECONDS } : f);
+    const locked = f.count >= MAX_TRIES;
+    await putFails(env, ip, locked ? { count: 0, until: now + LOCK_SECONDS } : f);
+    context.waitUntil(logEvent(env, request, { type: locked ? 'locked' : 'fail', u }));
     return page({ msg: WRONG });
   }
 
-  if (await validSession(request, env)) {
-    const res = await next();
-    return res;
+  const who = await readSession(request, env);
+  if (who) {
+    context.data.user = who; // لوحة المدير و /api/me تقرأ منه
+    return next();
   }
 
   if (url.pathname.startsWith('/api/')) return new Response('unauthorized', { status: 401 });

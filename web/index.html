@@ -73,10 +73,11 @@
       <a href="#dns" data-tab="dns">DNS</a>
       <a href="#map" data-tab="map">مراكز البيانات</a>
       <a href="#router" data-tab="router">الراوتر</a>
+      <a href="#admin" data-tab="admin" hidden>لوحة التحكم</a>
     </nav>
     <div class="account">
       <span class="muted small" id="userEmail" dir="ltr"></span>
-      <button class="btn ghost small" type="button" id="logout">خروج</button>
+      <div class="acct-btns"><button class="btn ghost small" type="button" id="pwOpen">الرقم السري</button><button class="btn ghost small" type="button" id="logout">خروج</button></div>
       <a class="ext-update" id="extUpdate" href="#router" hidden><i class="dot"></i>تحديث الإضافة <small dir="ltr"></small></a>
     </div>
   </header>
@@ -182,6 +183,53 @@
       <div class="actions rv"><button class="btn primary" id="mapStart" type="button">قِس البنق</button></div>
       <div class="map-wrap rv"><div id="dcMap" class="map" dir="ltr" role="region" aria-label="خريطة مراكز البيانات"></div><div class="dc-side"><ol class="dc-list" id="dcList"></ol><p class="muted small" id="dcNote"></p></div></div>
     </section>
+
+    <!-- لوحة التحكم (للمدير بس) -->
+    <section class="view" id="view-admin" data-view="admin" hidden aria-labelledby="h-admin">
+      <p class="eyebrow rv"><i class="dot"></i>للمدير بس</p>
+      <h1 id="h-admin" class="rv">لوحة التحكم</h1>
+      <div class="chips rv" id="adPeriod" role="group" aria-label="الفترة">
+        <button type="button" class="chip" data-days="1">اليوم</button>
+        <button type="button" class="chip" data-days="7" aria-pressed="true">آخر ٧ أيام</button>
+        <button type="button" class="chip" data-days="30">آخر ٣٠ يوم</button>
+      </div>
+      <div class="stats rv" id="adStats"></div>
+      <div class="ad-grid rv">
+        <section class="card">
+          <h2 class="ct">إضافة مستخدم</h2>
+          <form id="adCreate" class="ad-form" autocomplete="off">
+            <label class="field">اسم المستخدم<input class="input" id="adUser" dir="ltr" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_\-]{3,32}" autocapitalize="off" spellcheck="false"></label>
+            <label class="field">الرقم السري<span class="pw-row"><input class="input" id="adPass" dir="ltr" type="text" required minlength="8" autocomplete="new-password" spellcheck="false"><button type="button" class="btn ghost small" id="adGen">ولّد رقم</button></span></label>
+            <p class="muted small" style="margin:0">إنجليزي وأرقام و _ - بس، والرقم السري ٨ خانات على الأقل.</p>
+            <div class="actions"><button class="btn primary" type="submit">أنشئ الحساب</button></div>
+            <p class="small" id="adCreateMsg" role="status"></p>
+          </form>
+        </section>
+        <section class="card">
+          <h2 class="ct">المستخدمين</h2>
+          <ul class="ad-users" id="adUsers"><li class="muted small">نحمّل...</li></ul>
+        </section>
+      </div>
+      <section class="card rv" style="margin-top:16px">
+        <div class="row-between" style="flex-wrap:wrap;gap:10px"><h2 class="ct" style="margin:0">سجل الدخول والخروج</h2>
+          <div class="ad-filters"><label class="select"><span class="sr">المستخدم</span><select id="adFUser"><option value="">كل المستخدمين</option></select></label>
+          <label class="select"><span class="sr">النوع</span><select id="adFType"><option value="">كل الأحداث</option><option value="in">دخول</option><option value="out">خروج</option><option value="fail">محاولات غلط</option><option value="admin">إدارة الحسابات</option></select></label></div></div>
+        <ol class="ad-log" id="adLog"><li class="muted small">نحمّل...</li></ol>
+        <p class="muted small" style="margin:0">السجل ينحذف لحاله بعد ٣٠ يوم.</p>
+      </section>
+    </section>
+
+    <dialog id="pwDlg" class="pw-dlg" aria-labelledby="pwTitle">
+      <form id="pwForm" method="dialog" class="ad-form">
+        <h2 id="pwTitle" class="ct" style="margin:0">تغيير الرقم السري</h2>
+        <label class="field">الرقم السري الحالي<input class="input" id="pwCur" dir="ltr" type="password" required autocomplete="current-password"></label>
+        <label class="field">الرقم السري الجديد<input class="input" id="pwNew" dir="ltr" type="password" required minlength="8" autocomplete="new-password"></label>
+        <label class="field">أعد كتابة الجديد<input class="input" id="pwNew2" dir="ltr" type="password" required minlength="8" autocomplete="new-password"></label>
+        <p class="small" id="pwMsg" role="status"></p>
+        <p class="muted small" style="margin:0">بعد التغيير، أي جهاز ثاني داخل بحسابك يطلع، وهذا الجهاز يكمل.</p>
+        <div class="actions"><button class="btn primary" type="submit" id="pwSave">احفظ</button><button class="btn ghost" type="button" id="pwCancel">إلغاء</button></div>
+      </form>
+    </dialog>
 
     <!-- الراوتر -->
     <section class="view" id="view-router" data-view="router" hidden aria-labelledby="h-router">

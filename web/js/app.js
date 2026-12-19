@@ -5,6 +5,7 @@ import { initLoad, initMonitor, initDNS, initDataCenters } from './tools.js';
 import { initRouter } from './router.js';
 import { initExtUpdate } from './ext-update.js';
 import { warmTestServer } from './test-server.js';
+import { initAdmin, initPasswordDialog } from './admin.js';
 
 try { performance.setResourceTimingBufferSize(2000); } catch {}
 addEventListener('pingah:clear-timings', () => performance.clearResourceTimings());
@@ -18,6 +19,7 @@ const tabs = [...document.querySelectorAll('.tabs a')];
 let current = null;
 
 function show(name, first = false) {
+  if (name === 'admin' && document.querySelector('[data-tab="admin"]').hidden) name = 'speed'; // اللوحة للمدير بس
   const next = views.find(v => v.dataset.view === name) || views[0];
   tabs.forEach(t => (t.dataset.tab === next.dataset.view ? t.setAttribute('aria-current', 'page') : t.removeAttribute('aria-current')));
   if (first) { views.forEach(v => (v.hidden = v !== next)); reveal(next, { delay: 0.15 }); }
@@ -32,7 +34,13 @@ function startApp(user) {
   document.querySelector('.account').hidden = false; // زر الخروج يقفل الموقع من جديد
   const go = () => {
     auth.hidden = true; app.hidden = false;
-    initSpeed(); initLoad(); initMonitor(); initDNS(); initDataCenters(); initRouter(); initExtUpdate(); warmTestServer();
+    initSpeed(); initLoad(); initMonitor(); initDNS(); initDataCenters(); initRouter(); initExtUpdate(); warmTestServer(); initPasswordDialog();
+    // مين داخل؟ المدير بس يشوف «لوحة التحكم»
+    fetch('api/me', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(meInfo => {
+      if (!meInfo) return;
+      document.getElementById('userEmail').textContent = meInfo.name;
+      if (meInfo.admin) { document.querySelector('[data-tab="admin"]').hidden = false; initAdmin(meInfo.name); }
+    }).catch(() => {});
     history.replaceState(null, '', location.pathname);
     show('speed', true);
     reveal(document.querySelector('.topbar'));

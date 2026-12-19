@@ -257,3 +257,31 @@ main{max-width:1200px;margin:0 auto;padding:var(--s5) 24px 96px;outline:none;ove
 .ticks i.m{width:4px;height:22px}
 .cells{display:flex;flex-direction:column;gap:8px;margin-top:10px}
 .cell{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:14px}
+
+/* لوحة التحكم */
+.acct-btns{display:flex;gap:8px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip[aria-pressed="true"]{border-color:var(--acc);color:var(--acc);background:rgba(var(--acc-rgb),.08)}
+.ad-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:16px;margin-top:16px}
+.ad-form{display:flex;flex-direction:column;gap:12px}
+.ad-form p:empty{display:none}
+.pw-row{display:flex;gap:8px}.pw-row .input{flex:1;min-width:0}
+.ad-users,.ad-log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.ad-users li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.ad-users li:last-child,.ad-log li:last-child{border-bottom:0}
+.ad-users .who{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ad-users .who b{font-weight:500;direction:ltr;text-align:start}
+.ad-users .acts{display:flex;gap:6px;flex-wrap:wrap}
+.ad-users .reset{display:flex;gap:6px;width:100%}.ad-users .reset .input{flex:1;min-height:44px}
+.badge{display:inline-block;padding:1px 9px;border-radius:999px;font-size:12px;background:rgba(var(--fill),.08);color:var(--muted)}
+.badge.off{background:rgba(227,154,143,.16);color:var(--bad)}.badge.adm{background:rgba(var(--acc-rgb),.16);color:var(--acc)}
+.ad-filters{display:flex;gap:8px;flex-wrap:wrap}.ad-filters select{min-height:44px;font-size:15px}
+.ad-log li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.ad-log .ev{width:9px;height:9px;border-radius:50%;background:var(--muted)}
+.ad-log .ev.in{background:var(--good)}.ad-log .ev.fail{background:var(--bad)}.ad-log .ev.admin{background:var(--acc)}
+.ad-log .what b{font-weight:500}
+.ad-log .meta{grid-column:2/4;font-size:13px;color:var(--muted);display:flex;gap:4px 12px;flex-wrap:wrap}
+.ad-log time{font-size:13px;color:var(--muted);white-space:nowrap}
+.pw-dlg{border:1px solid var(--line);border-radius:var(--r);background:var(--bg);color:var(--fg);padding:24px;width:min(420px,92vw)}
+.pw-dlg::backdrop{background:rgba(0,0,0,.55)}
+.tabs a[hidden]{display:none}
