@@ -134,7 +134,7 @@ struct PulseMapBackground: View {
                     ctx.stroke(path, with: .color(acc.opacity(0.22)), style: StrokeStyle(lineWidth: 1, dash: [3, 5]))
                     let c = P(city)
                     ctx.fill(Path(ellipseIn: CGRect(x: c.x - 4 * s, y: c.y - 4 * s, width: 8 * s, height: 8 * s)), with: .color(acc.opacity(0.5)))
-                    ctx.draw(Text(name).font(.pulse(size: max(9, 12 * s))).foregroundColor(acc.opacity(0.45)), at: CGPoint(x: c.x, y: c.y - 14 * s))
+                    ctx.draw(Text(name).font(.pulse(size: max(9, 12 * s))).foregroundColor(acc.opacity(0.35)), at: CGPoint(x: c.x, y: c.y - 14 * s))
                 }
                 let r = P(PulseMap.riyadh)
                 ctx.fill(Path(ellipseIn: CGRect(x: r.x - 6 * s, y: r.y - 6 * s, width: 12 * s, height: 12 * s)), with: .color(acc))
@@ -165,7 +165,7 @@ struct PulseMapBackground: View {
             RadialGradient(stops: [.init(color: .clear, location: 0.45), .init(color: Theme.accent.opacity(0.14), location: 0.85), .init(color: Theme.accent.opacity(0.28), location: 1)],
                            center: .center, startRadius: 0, endRadius: 900)
         }
-        .opacity(0.75)
+        .opacity(0.5) // أخف من الموقع: الشاشات في التطبيق أضيق والنصوص فوق الخريطة مباشرة
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

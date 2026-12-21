@@ -102,7 +102,7 @@ struct GlassTabBar: View {
         .padding(.horizontal, 12)
         .frame(maxWidth: 560)
         .frame(maxWidth: .infinity)
-        .background(Theme.base.opacity(0.94).ignoresSafeArea(edges: .bottom))
+        .background(Theme.base.opacity(0.98).ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 0.5) }
     }
 }
