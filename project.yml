@@ -5,6 +5,8 @@ options:
     iOS: "15.0"
 settings:
   base:
+    # مكتبة WebKit الجديدة (Swift) موجودة في iOS 26 بس: نربطها اختيارية عشان التطبيق ما يطيح على iOS 15–18
+    OTHER_LDFLAGS: ["$(inherited)", "-Wl,-weak-lswiftWebKit"]
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"

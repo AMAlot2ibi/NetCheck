@@ -21,17 +21,12 @@ jobs:
           xcrun simctl status_bar "$DEV" override --time 9:41 2>/dev/null || true
           xcrun simctl install "$DEV" sim/Build/Products/Debug-iphonesimulator/NetCheck.app
           mkdir -p shots
-          ( xcrun simctl launch --console-pty "$DEV" com.personal.netcheck > shots/console.txt 2>&1 & ); sleep 20
-          xcrun simctl io "$DEV" screenshot shots/tab0.png || true
-          echo "==== console"; tail -40 shots/console.txt
-          echo "==== crash"; for f in ~/Library/Logs/DiagnosticReports/NetCheck*.ips; do [ -f "$f" ] || continue; python3 - "$f" <<'PY'
-          import json,sys
-          t=open(sys.argv[1]).read().split('\n',1)[1]; d=json.loads(t)
-          print('EXC', d.get('exception'), d.get('termination',{}).get('indicator'))
-          th=[x for x in d['threads'] if x.get('triggered')][0]
-          imgs=d['usedImages']
-          for fr in th['frames'][:14]: print('  ', imgs[fr['imageIndex']].get('name'), fr.get('symbol'), fr.get('sourceFile',''), fr.get('sourceLine',''))
-          PY
+          for tab in 0 1 3 4; do
+            xcrun simctl terminate "$DEV" com.personal.netcheck 2>/dev/null || true; sleep 2
+            xcrun simctl spawn "$DEV" defaults write com.personal.netcheck lastTab -int $tab
+            ( xcrun simctl launch --console-pty "$DEV" com.personal.netcheck > shots/console$tab.txt 2>&1 & ); sleep 12
+            xcrun simctl io "$DEV" screenshot shots/tab$tab.png || true
+            grep -iE "dyld|fatal|crash" shots/console$tab.txt | head -3 || true
           done
       - if: always()
         run: |
