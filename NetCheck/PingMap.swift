@@ -119,8 +119,8 @@ struct PingMapView: UIViewRepresentable {
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             guard let circle = overlay as? MKCircle else { return MKOverlayRenderer(overlay: overlay) }
             let r = MKCircleRenderer(circle: circle)
-            r.fillColor = UIColor(red: 1.0, green: 0.541, blue: 0.239, alpha: 0.12)
-            r.strokeColor = UIColor(red: 1.0, green: 0.541, blue: 0.239, alpha: 0.9)
+            r.fillColor = UIColor(red: 0.847, green: 0.741, blue: 0.580, alpha: 0.12)
+            r.strokeColor = UIColor(red: 0.847, green: 0.741, blue: 0.580, alpha: 0.9)
             r.lineWidth = 2
             return r
         }
@@ -133,7 +133,7 @@ struct PingMapView: UIViewRepresentable {
                 v.glyphText = dc.ms.map { String(format: "%.0f", $0) }
                 v.displayPriority = .required
             } else {
-                v.markerTintColor = UIColor(red: 1.0, green: 0.541, blue: 0.239, alpha: 1)
+                v.markerTintColor = UIColor(red: 0.847, green: 0.741, blue: 0.580, alpha: 1)
                 v.glyphImage = UIImage(systemName: "house.fill")
                 v.displayPriority = .required
             }
