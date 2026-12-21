@@ -185,7 +185,7 @@ struct PingMapScreen: View {
                 HStack {
                     Text("نصف قطر الدائرة").font(.pulse(size: 14)).foregroundColor(Theme.secondaryText)
                     Spacer()
-                    Text("\(Int(radiusKm)) كم").font(.pulse(size: 15, weight: .semibold, design: .rounded)).foregroundColor(.white)
+                    Text("\(Int(radiusKm)) كم").font(.pulse(size: 15, weight: .semibold, design: .rounded)).foregroundColor(Theme.text)
                 }
                 Slider(value: $radiusKm, in: 300...6000, step: 100).tint(Theme.cyan)
                 Text("اضغط مطوّل على الخريطة عشان تحدد موقعك.")
@@ -210,7 +210,7 @@ struct PingMapScreen: View {
                             HStack(spacing: 10) {
                                 Circle().fill(Color(pingColor(model.pings[dc.id]))).frame(width: 10, height: 10)
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(dc.name).font(.pulse(size: 15, weight: .semibold)).foregroundColor(.white)
+                                    Text(dc.name).font(.pulse(size: 15, weight: .semibold)).foregroundColor(Theme.text)
                                     Text("\(Int(distanceKm(dc))) كم" + (inside ? " • داخل الدائرة" : ""))
                                         .font(.pulse(size: 12))
                                         .foregroundColor(inside ? Theme.cyan : Theme.secondaryText)
@@ -219,7 +219,7 @@ struct PingMapScreen: View {
                                 Text(model.pings[dc.id].map { String(format: "%.0f ms", $0) } ?? "ما رد")
                                     .font(.pulse(size: 16, weight: .bold, design: .rounded))
                                     .monospacedDigit()
-                                    .foregroundColor(.white)
+                                    .foregroundColor(Theme.text)
                             }
                         }
                     }

@@ -81,7 +81,7 @@ struct GlassTabBar: View {
                     VStack(spacing: 6) {
                         Text(t.title)
                             .font(.pulse(size: 13, weight: selected ? .medium : .regular))
-                            .foregroundColor(selected ? .white : Theme.secondaryText)
+                            .foregroundColor(selected ? Theme.text : Theme.secondaryText)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                         Circle()
@@ -102,7 +102,7 @@ struct GlassTabBar: View {
         .padding(.horizontal, 12)
         .frame(maxWidth: 560)
         .frame(maxWidth: .infinity)
-        .background(Color.black.opacity(0.92).ignoresSafeArea(edges: .bottom))
+        .background(Theme.base.opacity(0.94).ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 0.5) }
     }
 }
@@ -116,7 +116,7 @@ struct ConnectionPill: View {
             Text(net.isWiFi ? "واي فاي" : (net.isConnected ? "بيانات" : "غير متصل"))
                 .font(.pulse(size: 12, weight: .medium))
         }
-        .foregroundColor(.white)
+        .foregroundColor(Theme.text)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .glassCapsule()
@@ -179,7 +179,7 @@ struct GaugeView: View {
                 ForEach(Array(marks.enumerated()), id: \.offset) { i, m in
                     Text("\(Int(m))")
                         .font(.pulse(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundColor(fraction * Double(marks.count - 1) >= Double(i) - 0.01 ? .white : Theme.secondaryText)
+                        .foregroundColor(fraction * Double(marks.count - 1) >= Double(i) - 0.01 ? Theme.text : Theme.secondaryText)
                         .position(point(Double(i) / Double(marks.count - 1), 84))
                 }
             }
@@ -193,9 +193,9 @@ struct GaugeView: View {
                 let base2 = CGPoint(x: 120 - 6 * cos(side), y: 120 - 6 * sin(side))
                 var p = Path()
                 p.move(to: base1); p.addLine(to: tip); p.addLine(to: base2); p.closeSubpath()
-                ctx.fill(p, with: .linearGradient(Gradient(colors: [Color.white.opacity(0.1), .white]),
+                ctx.fill(p, with: .linearGradient(Gradient(colors: [Theme.text.opacity(0.1), Theme.text]),
                                                   startPoint: CGPoint(x: 120, y: 120), endPoint: tip))
-                ctx.fill(Path(ellipseIn: CGRect(x: 111, y: 111, width: 18, height: 18)), with: .color(.white))
+                ctx.fill(Path(ellipseIn: CGRect(x: 111, y: 111, width: 18, height: 18)), with: .color(Theme.text))
                 ctx.fill(Path(ellipseIn: CGRect(x: 115, y: 115, width: 10, height: 10)), with: .color(Theme.base))
             }
             .frame(width: 240, height: 240)
@@ -203,7 +203,7 @@ struct GaugeView: View {
                 Text(String(format: value >= 100 ? "%.1f" : "%.2f", value))
                     .font(.pulse(size: 34, weight: .bold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundColor(.white)
+                    .foregroundColor(Theme.text)
                 Text(caption).font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
             }
             .offset(y: 92)
@@ -224,7 +224,7 @@ struct RegionPicker: View {
                 } label: {
                     Text(r.title)
                         .font(.pulse(size: 14, weight: selection == r ? .semibold : .regular))
-                        .foregroundColor(.white)
+                        .foregroundColor(Theme.text)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .glass(cornerRadius: 14, highlighted: selection == r)
                 }
@@ -266,7 +266,7 @@ struct SpeedView: View {
             HStack(spacing: 8) {
                 Image(systemName: "server.rack").foregroundColor(Theme.cyan)
                 Text(store.premium && !PremiumServers.servers.isEmpty ? "سيرفرات NetCheck (الأفضل)" : "سيرفر Cloudflare (الأقرب)")
-                    .font(.pulse(size: 14, weight: .semibold)).foregroundColor(.white)
+                    .font(.pulse(size: 14, weight: .semibold)).foregroundColor(Theme.text)
                 Spacer()
             }
             .padding(12)
@@ -320,7 +320,7 @@ struct SpeedView: View {
                             Text(d.title).font(.pulse(size: 10)).foregroundColor(Theme.mint)
                         }
                     }
-                    .foregroundColor(.white)
+                    .foregroundColor(Theme.text)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .glass(cornerRadius: 14, highlighted: on)
                 }
@@ -337,7 +337,7 @@ struct SpeedView: View {
                     Text("السيرفر").font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
                     Text(tester.selectedServer.map { $0.label + ($0.distance.map { String(format: " · %.0f كم", $0) } ?? "") }
                          ?? (tester.effectiveOperator == .any ? "الأقرب تلقائي" : "أقرب سيرفر \(tester.effectiveOperator.title) تلقائي"))
-                        .font(.pulse(size: 15, weight: .semibold)).foregroundColor(.white).lineLimit(1)
+                        .font(.pulse(size: 15, weight: .semibold)).foregroundColor(Theme.text).lineLimit(1)
                 }
                 Spacer()
                 Image(systemName: "chevron.left").foregroundColor(Theme.secondaryText)
@@ -395,7 +395,7 @@ struct SpeedView: View {
         VStack(spacing: 2) {
             Text(value)
                 .font(.pulse(size: 30, weight: .light))
-                .foregroundColor(accent && value != "—" ? Theme.accent : .white)
+                .foregroundColor(accent && value != "—" ? Theme.accent : Theme.text)
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
@@ -500,7 +500,7 @@ struct PlayStationView: View {
         GlassCard(title: "النتيجة", icon: "checkmark.seal.fill", highlighted: true) {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(model.verdict, id: \.self) { line in
-                    Text(line).font(.pulse(size: 15)).foregroundColor(.white)
+                    Text(line).font(.pulse(size: 15)).foregroundColor(Theme.text)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -530,7 +530,7 @@ struct PlayStationView: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(f.kind == "sa" ? "\(f.proto) \(f.lan)" : "\(f.proto) \(f.wan) → \(f.ip):\(f.lan)")
-                                        .font(.pulse(size: 14, weight: .semibold, design: .monospaced)).foregroundColor(.white)
+                                        .font(.pulse(size: 14, weight: .semibold, design: .monospaced)).foregroundColor(Theme.text)
                                         .environment(\.layoutDirection, .leftToRight)
                                     Text([f.name, f.kindTitle].filter { !$0.isEmpty }.joined(separator: " • "))
                                         .font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
@@ -551,7 +551,7 @@ struct PlayStationView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("\(m.proto) \(m.externalPort) → \(m.internalClient):\(m.internalPort)")
                                     .font(.pulse(size: 14, weight: .semibold, design: .monospaced))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(Theme.text)
                                     .environment(\.layoutDirection, .leftToRight)
                                 if !m.description.isEmpty {
                                     Text(m.description).font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
@@ -571,7 +571,7 @@ struct PlayStationView: View {
             VStack(spacing: 10) {
                 ForEach(model.portResults) { r in
                     HStack {
-                        Text("TCP \(r.port.port)").font(.pulse(size: 14, design: .monospaced)).foregroundColor(.white)
+                        Text("TCP \(r.port.port)").font(.pulse(size: 14, design: .monospaced)).foregroundColor(Theme.text)
                         Text(r.port.label).font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                         Spacer()
                         Image(systemName: r.open ? "checkmark.circle.fill" : "xmark.circle")
@@ -598,7 +598,7 @@ struct PlayStationView: View {
                     Text(best >= 1500
                          ? "شبكتك تتحمل 1500، خل MTU في البلايستيشن تلقائي."
                          : "حط MTU يدوي = \(best) في البلايستيشن.")
-                        .font(.pulse(size: 15)).foregroundColor(.white)
+                        .font(.pulse(size: 15)).foregroundColor(Theme.text)
                     Button {
                         Task { await router.setMTU(best) }
                     } label: {
@@ -606,7 +606,7 @@ struct PlayStationView: View {
                     }
                     .buttonStyle(PrimaryGlassButtonStyle())
                     if let st = router.mtuStatus {
-                        Text(st).font(.pulse(size: 13)).foregroundColor(.white)
+                        Text(st).font(.pulse(size: 13)).foregroundColor(Theme.text)
                     }
                 }
                 if let e = mtu.error { Text(e).font(.pulse(size: 13)).foregroundColor(Theme.orange) }
@@ -619,7 +619,7 @@ struct PlayStationView: View {
                     Task { await mtu.run() }
                 } label: {
                     HStack(spacing: 8) {
-                        if mtu.isRunning { ProgressView().tint(.white) }
+                        if mtu.isRunning { ProgressView().tint(Theme.text) }
                         Text(mtu.isRunning ? "جاري الاختبار..." : "اختبر أفضل MTU")
                     }
                     .frame(maxWidth: .infinity)
@@ -637,7 +637,7 @@ struct PlayStationView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(PSCatalog.officialText)
                     .font(.pulse(size: 14, design: .monospaced))
-                    .foregroundColor(.white)
+                    .foregroundColor(Theme.text)
                     .environment(\.layoutDirection, .leftToRight)
                 Button("انسخ البورتات") { UIPasteboard.general.string = PSCatalog.officialText }
                     .buttonStyle(SecondaryGlassButtonStyle())
@@ -702,7 +702,7 @@ struct DNSView: View {
 
             Toggle(isOn: $autoApply) {
                 Text("ثبّت الأفضل في الراوتر تلقائي بعد الفحص")
-                    .font(.pulse(size: 15)).foregroundColor(.white)
+                    .font(.pulse(size: 15)).foregroundColor(Theme.text)
             }
             .tint(Theme.cyan)
             .padding(.horizontal, 16)
@@ -711,8 +711,8 @@ struct DNSView: View {
 
             if router.isBusy || router.status != nil {
                 HStack(alignment: .top, spacing: 8) {
-                    if router.isBusy { ProgressView().tint(.white) }
-                    Text(router.status ?? "").font(.pulse(size: 14)).foregroundColor(.white)
+                    if router.isBusy { ProgressView().tint(Theme.text) }
+                    Text(router.status ?? "").font(.pulse(size: 14)).foregroundColor(Theme.text)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -723,9 +723,9 @@ struct DNSView: View {
             if let best, !bench.isRunning {
                 GlassCard(title: "الأفضل لك", icon: "rosette", highlighted: true) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(best.resolver.name).font(.pulse(size: 26, weight: .bold)).foregroundColor(.white)
+                        Text(best.resolver.name).font(.pulse(size: 26, weight: .bold)).foregroundColor(Theme.text)
                         Text(best.resolver.isRouter ? "\(best.resolver.primary) (تلقائي من مزود الخدمة)" : "\(best.resolver.primary)   \(best.resolver.secondary)")
-                            .font(.pulse(size: 15, design: .monospaced)).foregroundColor(.white)
+                            .font(.pulse(size: 15, design: .monospaced)).foregroundColor(Theme.text)
                             .environment(\.layoutDirection, .leftToRight)
                         Text(String(format: "%.0f ms • نجاح %.0f%%", best.medianMs ?? 0, best.successRate * 100))
                             .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
@@ -797,11 +797,11 @@ struct DNSRow: View {
             HStack(spacing: 10) {
                 Text("\(rank)")
                     .font(.pulse(size: 15, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
+                    .foregroundColor(Theme.text)
                     .frame(width: 30, height: 30)
                     .background(Circle().fill(Color.white.opacity(rank <= 3 ? 0.25 : 0.1)))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(result.resolver.name).font(.pulse(size: 15, weight: .semibold)).foregroundColor(.white)
+                    Text(result.resolver.name).font(.pulse(size: 15, weight: .semibold)).foregroundColor(Theme.text)
                     Text(result.resolver.primary).font(.pulse(size: 12, design: .monospaced)).foregroundColor(Theme.secondaryText)
                 }
                 Spacer()
@@ -810,7 +810,7 @@ struct DNSRow: View {
                         Text(String(format: "%.0f ms", ms))
                             .font(.pulse(size: 16, weight: .bold, design: .rounded))
                             .monospacedDigit()
-                            .foregroundColor(.white)
+                            .foregroundColor(Theme.text)
                         Text(String(format: "%.0f%%", result.successRate * 100))
                             .font(.pulse(size: 11))
                             .foregroundColor(result.successRate < 0.9 ? Theme.orange : Theme.secondaryText)
@@ -875,7 +875,7 @@ struct RouterView: View {
                 if !router.pageOpened {
                     VStack(spacing: 10) {
                         Image(systemName: "network").font(.pulse(size: 34)).foregroundColor(Theme.cyan)
-                        Text("صفحة الراوتر مقفلة").font(.pulse(size: 16, weight: .semibold)).foregroundColor(.white)
+                        Text("صفحة الراوتر مقفلة").font(.pulse(size: 16, weight: .semibold)).foregroundColor(Theme.text)
                         Text("اضغط \"اتصال\" في بيانات الراوتر عشان تفتحها.")
                             .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                     }
@@ -889,26 +889,26 @@ struct RouterView: View {
                     } label: {
                         Image(systemName: router.fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                             .font(.pulse(size: 15, weight: .bold))
-                            .foregroundColor(.white)
+                            .foregroundColor(Theme.text)
                             .frame(width: 40, height: 40)
-                            .background(Circle().fill(Color.black.opacity(0.55)))
+                            .background(Circle().fill(Theme.base.opacity(0.75)))
                     }
                     .accessibilityLabel(router.fullScreen ? "تصغير" : "تكبير")
                     if router.fullScreen {
                         Button { router.webView.goBack() } label: {
                             Image(systemName: "chevron.forward")
                                 .font(.pulse(size: 15, weight: .bold))
-                                .foregroundColor(.white)
+                                .foregroundColor(Theme.text)
                                 .frame(width: 40, height: 40)
-                                .background(Circle().fill(Color.black.opacity(0.55)))
+                                .background(Circle().fill(Theme.base.opacity(0.75)))
                         }
                         .accessibilityLabel("رجوع")
                         Button { router.webView.reload() } label: {
                             Image(systemName: "arrow.clockwise")
                                 .font(.pulse(size: 15, weight: .bold))
-                                .foregroundColor(.white)
+                                .foregroundColor(Theme.text)
                                 .frame(width: 40, height: 40)
-                                .background(Circle().fill(Color.black.opacity(0.55)))
+                                .background(Circle().fill(Theme.base.opacity(0.75)))
                         }
                         .accessibilityLabel("تحديث")
                     }
@@ -939,7 +939,7 @@ struct RouterView: View {
                     #if !STORE
                     Button { showLog = true } label: {
                         Image(systemName: router.recording ? "record.circle.fill" : "record.circle")
-                            .foregroundColor(router.recording ? .red : .white)
+                            .foregroundColor(router.recording ? Theme.bad : Theme.text)
                             .frame(width: 20)
                     }
                     .buttonStyle(SecondaryGlassButtonStyle())
@@ -973,7 +973,7 @@ struct RouterView: View {
                         Spacer()
                         Image(systemName: "chevron.down").rotationEffect(.degrees(showDNS ? 180 : 0))
                     }
-                    .foregroundColor(.white)
+                    .foregroundColor(Theme.text)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -994,7 +994,7 @@ struct RouterView: View {
                         } label: {
                             Text("اختر شركة")
                                 .font(.pulse(size: 15, weight: .semibold))
-                                .foregroundColor(.white)
+                                .foregroundColor(Theme.text)
                                 .frame(maxWidth: .infinity, minHeight: 44)
                                 .glassCapsule()
                         }
@@ -1030,7 +1030,7 @@ struct RouterView: View {
                         .font(.pulse(size: 13, weight: .semibold)).foregroundColor(Theme.green)
                     Image(systemName: "chevron.left")
                 }
-                .foregroundColor(.white)
+                .foregroundColor(Theme.text)
                 .padding(16)
                 .glass(cornerRadius: 24)
             }
@@ -1044,7 +1044,7 @@ struct RouterView: View {
             if let s = router.status {
                 Text(s)
                     .font(.pulse(size: 13))
-                    .foregroundColor(.white)
+                    .foregroundColor(Theme.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1061,7 +1061,7 @@ struct RouterView: View {
                                 Spacer()
                                 Image(systemName: "chevron.left")
                             }
-                            .foregroundColor(.white)
+                            .foregroundColor(Theme.text)
                             .padding(16)
                             .glass(cornerRadius: 24)
                         }
@@ -1079,7 +1079,7 @@ struct RouterView: View {
                                 Spacer()
                                 Image(systemName: "chevron.left")
                             }
-                            .foregroundColor(.white)
+                            .foregroundColor(Theme.text)
                             .padding(16)
                             .glass(cornerRadius: 24)
                         }
@@ -1097,7 +1097,7 @@ struct RouterView: View {
                                 Spacer()
                                 Image(systemName: "chevron.left")
                             }
-                            .foregroundColor(.white)
+                            .foregroundColor(Theme.text)
                             .padding(16)
                             .glass(cornerRadius: 24)
                         }
@@ -1181,7 +1181,7 @@ struct SignalTile: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .monospacedDigit()
-                .foregroundColor(.white)
+                .foregroundColor(Theme.text)
                 .environment(\.layoutDirection, .leftToRight)
                 .numericTransition()
             if let q {
@@ -1224,14 +1224,14 @@ struct RouterAdvancedView: View {
 
                 if let e = router.advancedError {
                     GlassCard(title: "تنبيه", icon: "exclamationmark.triangle.fill", highlighted: true) {
-                        Text(e).font(.pulse(size: 15)).foregroundColor(.white)
+                        Text(e).font(.pulse(size: 15)).foregroundColor(Theme.text)
                         Button("أعد المحاولة") { Task { await router.loadAdvanced() } }
                             .buttonStyle(SecondaryGlassButtonStyle())
                     }
                 }
 
                 if let s = router.advancedStatus {
-                    Text(s).font(.pulse(size: 13)).foregroundColor(.white)
+                    Text(s).font(.pulse(size: 13)).foregroundColor(Theme.text)
                 }
 
                 LazyVGrid(columns: twoColumns(hSize == .regular), alignment: .leading, spacing: 16) {
@@ -1298,7 +1298,7 @@ struct RouterAdvancedView: View {
                     } label: {
                         Text(m.title)
                             .font(.pulse(size: 14, weight: current == m.code ? .bold : .regular))
-                            .foregroundColor(.white)
+                            .foregroundColor(Theme.text)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .glass(cornerRadius: 14, highlighted: current == m.code)
                     }
@@ -1321,7 +1321,7 @@ struct RouterAdvancedView: View {
                     } label: {
                         Text("B\(b)")
                             .font(.pulse(size: 14, weight: on ? .bold : .regular, design: .rounded))
-                            .foregroundColor(.white)
+                            .foregroundColor(Theme.text)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .glass(cornerRadius: 12, highlighted: on)
                     }
@@ -1388,7 +1388,7 @@ struct SpeedServersView: View {
                 .buttonStyle(.plain)
 
                 if tester.loadingServers {
-                    ProgressView().tint(.white).frame(maxWidth: .infinity)
+                    ProgressView().tint(Theme.text).frame(maxWidth: .infinity)
                 } else if tester.servers.isEmpty {
                     Text("ما لقيت سيرفرات. جرب مدينة ثانية أو \"الكل\".").font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                 }
@@ -1415,7 +1415,7 @@ struct SpeedServersView: View {
             Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.pulse(size: 22))
                 .foregroundColor(on ? Theme.mint : Theme.secondaryText)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.pulse(size: 15, weight: .semibold)).foregroundColor(.white)
+                Text(title).font(.pulse(size: 15, weight: .semibold)).foregroundColor(Theme.text)
                 if !sub.isEmpty { Text(sub).font(.pulse(size: 12)).foregroundColor(Theme.secondaryText) }
             }
             Spacer()
@@ -1453,7 +1453,7 @@ struct SpeedResultsView: View {
                 ForEach(tester.results) { r in
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text(Self.df.string(from: r.date)).font(.pulse(size: 13, weight: .semibold)).foregroundColor(.white)
+                            Text(Self.df.string(from: r.date)).font(.pulse(size: 13, weight: .semibold)).foregroundColor(Theme.text)
                             Spacer()
                             Button { tester.deleteResult(r) } label: { Image(systemName: "trash").foregroundColor(.red) }
                                 .buttonStyle(.plain)
@@ -1487,7 +1487,7 @@ struct SpeedResultsView: View {
     private func stat(_ icon: String, _ v: String?, _ unit: String, _ c: Color) -> some View {
         VStack(spacing: 2) {
             Image(systemName: icon).font(.pulse(size: 12)).foregroundColor(c)
-            Text(v ?? "—").font(.pulse(size: 16, weight: .bold, design: .rounded)).foregroundColor(.white)
+            Text(v ?? "—").font(.pulse(size: 16, weight: .bold, design: .rounded)).foregroundColor(Theme.text)
             Text(unit).font(.pulse(size: 10)).foregroundColor(Theme.secondaryText)
         }
         .frame(maxWidth: .infinity)
@@ -1541,10 +1541,10 @@ struct CustomDNSCard: View {
 
             if let r = bench.customResult, !bench.customTesting {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(r.resolver.name).font(.pulse(size: 17, weight: .bold)).foregroundColor(.white)
+                    Text(r.resolver.name).font(.pulse(size: 17, weight: .bold)).foregroundColor(Theme.text)
                     if let ms = r.medianMs {
                         Text(String(format: "%.0f ms • نجاح %.0f%%", ms, r.successRate * 100) + (rank.map { " • ترتيبه \($0) من \(bench.results.count)" } ?? ""))
-                            .font(.pulse(size: 14)).foregroundColor(.white)
+                            .font(.pulse(size: 14)).foregroundColor(Theme.text)
                         Text(r.successRate >= 0.9 ? (ms < 40 ? "✅ شغال وسريع، تقدر تثبّته." : "✅ شغال، بس فيه أسرع منه في القائمة.") : "⚠️ يرد أحيانًا بس، ما أنصح فيه.")
                             .font(.pulse(size: 14, weight: .semibold))
                             .foregroundColor(r.successRate >= 0.9 ? Theme.green : Theme.orange)
@@ -1566,11 +1566,11 @@ struct CustomDNSCard: View {
             }
 
             if !bench.custom.isEmpty {
-                Text("اللي أضفتها").font(.pulse(size: 13, weight: .semibold)).foregroundColor(.white)
+                Text("اللي أضفتها").font(.pulse(size: 13, weight: .semibold)).foregroundColor(Theme.text)
                 ForEach(bench.custom, id: \.self) { c in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(c.name).font(.pulse(size: 14, weight: .semibold)).foregroundColor(.white)
+                            Text(c.name).font(.pulse(size: 14, weight: .semibold)).foregroundColor(Theme.text)
                             Text(c.primary + (c.secondary == "—" ? "" : "  " + c.secondary))
                                 .font(.pulse(size: 12, design: .monospaced)).foregroundColor(Theme.secondaryText)
                                 .environment(\.layoutDirection, .leftToRight)
@@ -1644,7 +1644,7 @@ struct DualSpeedPanel: View {
             Text(fmt(v))
                 .font(.pulse(size: 34, weight: .bold, design: .rounded))
                 .monospacedDigit()
-                .foregroundColor(.white)
+                .foregroundColor(Theme.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .environment(\.layoutDirection, .leftToRight)
@@ -1685,7 +1685,7 @@ struct DualSpeedPanel: View {
             Text(t).font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
             Text(v.map { String(format: "%.0f", $0) } ?? "—")
                 .font(.pulse(size: 18, weight: .bold, design: .rounded)).monospacedDigit()
-                .foregroundColor(on ? Theme.orange : .white)
+                .foregroundColor(on ? Theme.orange : Theme.text)
             Text("ms").font(.pulse(size: 11)).foregroundColor(Theme.secondaryText)
         }
         .frame(maxWidth: .infinity)
@@ -1756,7 +1756,7 @@ struct PulseHero: View {
                     .font(.pulse(size: 112, weight: .ultraLight))
                     .tracking(-4)
                     .monospacedDigit()
-                    .foregroundColor(.white)
+                    .foregroundColor(Theme.text)
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
                     .environment(\.layoutDirection, .leftToRight)

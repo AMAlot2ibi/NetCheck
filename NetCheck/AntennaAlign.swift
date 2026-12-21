@@ -540,13 +540,13 @@ struct AlignRadar: View {
                     let p = pt(d, R - 8)
                     ctx.fill(Path(ellipseIn: CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14)), with: .color(Theme.mint))
                     ctx.stroke(Path(ellipseIn: CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14)), with: .color(.black.opacity(0.6)), lineWidth: 2)
-                    ctx.draw(Text("الأقوى").font(.pulse(size: 11, weight: .semibold)).foregroundColor(.white), at: pt(d, R - 28))
+                    ctx.draw(Text("الأقوى").font(.pulse(size: 11, weight: .semibold)).foregroundColor(Theme.text), at: pt(d, R - 28))
                 }
             }
             // السهم
             if let h = heading {
                 let d = max(-47, min(47, Geo.diff(center, h)))
-                let col: Color = aligned ? Theme.green : .white
+                let col: Color = aligned ? Theme.green : Theme.text
                 var line = Path()
                 line.move(to: CGPoint(x: cx, y: cy))
                 line.addLine(to: pt(d, R - 14))
@@ -908,7 +908,7 @@ struct AntennaAlignView: View {
                         VStack(alignment: .trailing, spacing: 2) {
                             Text("الاتجاه").font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
                             Text(compass.heading.map { "\(Int($0))° \(Geo.compassName($0))" } ?? "—")
-                                .font(.pulse(size: 18, weight: .bold, design: .rounded)).foregroundColor(.white)
+                                .font(.pulse(size: 18, weight: .bold, design: .rounded)).foregroundColor(Theme.text)
                         }
                     }
                     AlignRadar(center: model.center ?? compass.heading ?? 0,
@@ -919,7 +919,7 @@ struct AntennaAlignView: View {
                         .frame(height: 210)
                     Text(hint)
                         .font(.pulse(size: 17, weight: .semibold))
-                        .foregroundColor(model.aligned ? Theme.green : .white)
+                        .foregroundColor(model.aligned ? Theme.green : Theme.text)
                         .frame(maxWidth: .infinity)
                     if let b = model.best {
                         Text("أقوى اتجاه \(Int(b.heading))° \(Geo.compassName(b.heading)) • \(Int(b.score * 100))%")
@@ -978,7 +978,7 @@ struct AntennaAlignView: View {
                             Button { showFullMap = true } label: {
                                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                                     .font(.pulse(size: 15, weight: .semibold))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(Theme.text)
                                     .frame(width: 40, height: 40)
                                     .glass(cornerRadius: 20)
                             }
@@ -1049,7 +1049,7 @@ struct AntennaAlignView: View {
                                     .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                                     .environment(\.layoutDirection, .leftToRight)
                             }
-                            .foregroundColor(.white)
+                            .foregroundColor(Theme.text)
                         }
                     }
                 }
@@ -1135,7 +1135,7 @@ struct AntennaAlignView: View {
                     .foregroundColor(model.trend > 0 ? Theme.green : model.trend < 0 ? .red : Theme.secondaryText)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.trend > 0 ? "ترتفع" : model.trend < 0 ? "تنزل" : "ثابتة")
-                        .font(.pulse(size: 16, weight: .semibold)).foregroundColor(.white)
+                        .font(.pulse(size: 16, weight: .semibold)).foregroundColor(Theme.text)
                     if let d = dRSRP, peak != nil {
                         Text(abs(d) < 1 ? "على القمة" : String(format: "تحت القمة بـ %.0f dB", abs(d)))
                             .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
@@ -1149,7 +1149,7 @@ struct AntennaAlignView: View {
                  (peak == nil ? (model.stage == 0 ? "حرّك الأنتينا يمين ويسار ببطء" : "ميّل الأنتينا فوق وتحت ببطء")
                               : "ارجع لين الإبرة تلمس الخط الأخضر"))
                 .font(.pulse(size: 18, weight: .bold))
-                .foregroundColor(model.atPeak ? Theme.green : .white)
+                .foregroundColor(model.atPeak ? Theme.green : Theme.text)
                 .frame(maxWidth: .infinity)
 
             // الحين مقابل القمة
@@ -1184,7 +1184,7 @@ struct AntennaAlignView: View {
     private func compareRow(_ title: String, _ now: String?, _ pk: String?) -> some View {
         HStack {
             Text(title).frame(maxWidth: .infinity, alignment: .leading).foregroundColor(Theme.secondaryText)
-            Text(now ?? "—").frame(width: 80).foregroundColor(.white)
+            Text(now ?? "—").frame(width: 80).foregroundColor(Theme.text)
             Text(pk ?? "—").frame(width: 80).foregroundColor(Theme.green)
         }
         .font(.pulse(size: 13, weight: .medium, design: .rounded))
@@ -1274,7 +1274,7 @@ struct AntennaAlignView: View {
                 HStack(spacing: 10) {
                     Button { go(to: p.coord, pin: false) } label: {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(p.name).font(.pulse(size: 15, weight: .semibold)).foregroundColor(.white)
+                            Text(p.name).font(.pulse(size: 15, weight: .semibold)).foregroundColor(Theme.text)
                             Text(placeInfo(p.coord)).font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
                             Text(p.text).font(.pulse(size: 11, design: .monospaced)).foregroundColor(Theme.secondaryText)
                                 .environment(\.layoutDirection, .leftToRight)
@@ -1327,7 +1327,7 @@ struct AntennaAlignView: View {
                 Spacer()
                 if let c = pressed {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("الموقع المختار").font(.pulse(size: 15, weight: .semibold)).foregroundColor(.white)
+                        Text("الموقع المختار").font(.pulse(size: 15, weight: .semibold)).foregroundColor(Theme.text)
                         Text(String(format: "%.6f, %.6f", c.latitude, c.longitude))
                             .font(.pulse(size: 13, design: .monospaced)).foregroundColor(Theme.secondaryText)
                             .environment(\.layoutDirection, .leftToRight)
@@ -1350,7 +1350,7 @@ struct AntennaAlignView: View {
                     .glass(cornerRadius: 22)
                 } else {
                     Text("اضغط ضغطة طويلة على أي مكان عشان تختاره")
-                        .font(.pulse(size: 14, weight: .semibold)).foregroundColor(.white)
+                        .font(.pulse(size: 14, weight: .semibold)).foregroundColor(Theme.text)
                         .padding(.horizontal, 16).padding(.vertical, 10)
                         .glassCapsule()
                 }
@@ -1375,14 +1375,14 @@ struct AntennaAlignView: View {
         let serving = t.id == servingTower?.id
         let bearing = userCoord.map { Geo.bearing($0, t.coord) }
         return VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.pulse(size: 14, weight: .semibold)).foregroundColor(serving ? Theme.green : .white)
+            Text(title).font(.pulse(size: 14, weight: .semibold)).foregroundColor(serving ? Theme.green : Theme.text)
             Text("\(t.operatorName) • \(t.radio == "NR" ? "5G" : (serving && hasNR ? "4G + 5G" : "4G")) • موقع \(t.site) • \(t.cellIDs.count) خلية")
                 .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
             HStack {
                 if let d = distanceKm(t) { Text(String(format: "%.2f كم", d)) }
                 if let b = bearing { Text("• \(Int(b))° \(Geo.compassName(b))") }
             }
-            .font(.pulse(size: 13, weight: .medium)).foregroundColor(.white)
+            .font(.pulse(size: 13, weight: .medium)).foregroundColor(Theme.text)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
@@ -1449,7 +1449,7 @@ struct PeakGauge: View {
                 }
                 // الإبرة
                 if let v = value {
-                    let col: Color = atPeak ? Theme.green : .white
+                    let col: Color = atPeak ? Theme.green : Theme.text
                     var p = Path(); p.move(to: c); p.addLine(to: pt(v, R - 8))
                     ctx.stroke(p, with: .color(col), style: StrokeStyle(lineWidth: 4, lineCap: .round))
                 }

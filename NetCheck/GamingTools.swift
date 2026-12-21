@@ -180,7 +180,7 @@ struct BufferbloatCard: View {
                 }
             }
             if !model.phase.isEmpty {
-                HStack(spacing: 8) { ProgressView().tint(.white); Text(model.phase).font(.pulse(size: 13)).foregroundColor(.white) }
+                HStack(spacing: 8) { ProgressView().tint(Theme.text); Text(model.phase).font(.pulse(size: 13)).foregroundColor(Theme.text) }
             }
             Button(model.running ? "إيقاف" : "ابدأ الفحص") { model.start() }
                 .buttonStyle(PrimaryGlassButtonStyle())
@@ -193,7 +193,7 @@ struct BufferbloatCard: View {
         HStack {
             Text(t).font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
             Spacer()
-            Text(v.map { String(format: "%.0f ms", $0) } ?? "—").font(.pulse(size: 15, weight: .bold, design: .rounded)).foregroundColor(.white)
+            Text(v.map { String(format: "%.0f ms", $0) } ?? "—").font(.pulse(size: 15, weight: .bold, design: .rounded)).foregroundColor(Theme.text)
             if let v, let b = base {
                 Text(String(format: "+%.0f", Swift.max(0, v - b))).font(.pulse(size: 12, weight: .semibold))
                     .foregroundColor(v - b < 30 ? Theme.green : (v - b < 100 ? Theme.orange : .red))
@@ -261,7 +261,7 @@ struct PingMonitorCard: View {
                 ForEach(LatencyTarget.allCases) { Text($0.title).tag($0.rawValue) }
             }
             .pickerStyle(.menu)
-            .tint(.white)
+            .tint(Theme.text)
             .disabled(model.running)
             Picker("", selection: $model.minutes) {
                 Text("دقيقة").tag(1)
@@ -299,7 +299,7 @@ struct PingMonitorCard: View {
     private func tile(_ t: String, _ v: String?, _ unit: String) -> some View {
         VStack(spacing: 2) {
             Text(t).font(.pulse(size: 11)).foregroundColor(Theme.secondaryText)
-            Text(v ?? "—").font(.pulse(size: 16, weight: .bold, design: .rounded)).foregroundColor(.white)
+            Text(v ?? "—").font(.pulse(size: 16, weight: .bold, design: .rounded)).foregroundColor(Theme.text)
                 .lineLimit(1).minimumScaleFactor(0.6)
                 .environment(\.layoutDirection, .leftToRight)
             Text(unit).font(.pulse(size: 10)).foregroundColor(Theme.secondaryText)
@@ -471,7 +471,7 @@ struct PS5StaticIPCard: View {
             } else {
                 Text("أدور البلايستيشن في أجهزة الراوتر...").font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
             }
-            if let s = model.status { Text(s).font(.pulse(size: 13)).foregroundColor(.white) }
+            if let s = model.status { Text(s).font(.pulse(size: 13)).foregroundColor(Theme.text) }
             Button { Task { await model.load(router: router) } } label: { Label("حدّث", systemImage: "arrow.clockwise") }
                 .buttonStyle(SecondaryGlassButtonStyle())
                 .disabled(model.busy)
@@ -536,7 +536,7 @@ struct PS5StabilityCard: View {
         let ic = icon(s)
         return HStack(spacing: 10) {
             Image(systemName: ic.0).foregroundColor(ic.1).font(.pulse(size: 20))
-            Text(title).font(.pulse(size: 15, weight: .semibold)).foregroundColor(.white)
+            Text(title).font(.pulse(size: 15, weight: .semibold)).foregroundColor(Theme.text)
             Spacer()
             Text(detail).font(.pulse(size: 13)).foregroundColor(Theme.secondaryText).multilineTextAlignment(.trailing)
         }
@@ -678,7 +678,7 @@ struct BandGameTestCard: View {
             Picker("", selection: $targetRaw) {
                 ForEach(LatencyTarget.allCases) { Text($0.title).tag($0.rawValue) }
             }
-            .pickerStyle(.menu).tint(.white)
+            .pickerStyle(.menu).tint(Theme.text)
             .disabled(model.running)
             ForEach(combos) { c in
                 let on = model.chosen.contains(c.id)
@@ -687,7 +687,7 @@ struct BandGameTestCard: View {
                 } label: {
                     HStack {
                         Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundColor(on ? Theme.mint : Theme.secondaryText)
-                        Text(c.title).font(.pulse(size: 15, weight: .semibold)).foregroundColor(.white)
+                        Text(c.title).font(.pulse(size: 15, weight: .semibold)).foregroundColor(Theme.text)
                         Spacer()
                         if let r = model.results.first(where: { $0.id == c.id }) {
                             Text(r.avg.map { String(format: "%.0fms ±%.0f", $0, r.jitter ?? 0) } ?? "ما اتصل")
@@ -703,7 +703,7 @@ struct BandGameTestCard: View {
                 .disabled(model.running)
             }
             if !model.step.isEmpty {
-                HStack(spacing: 8) { ProgressView().tint(.white); Text(model.step).font(.pulse(size: 13)).foregroundColor(.white) }
+                HStack(spacing: 8) { ProgressView().tint(Theme.text); Text(model.step).font(.pulse(size: 13)).foregroundColor(Theme.text) }
             }
             Button(model.running ? "إيقاف (ويرجّع الإعدادات)" : "ابدأ الاختبار (\(model.chosen.count) تركيبة)") {
                 if model.running { model.toggle(router: router, target: target) } else { confirm = true }
@@ -718,7 +718,7 @@ struct BandGameTestCard: View {
                 Button("ثبّت \(b.combo.title) في الراوتر") { Task { await model.applyBest(router: router) } }
                     .buttonStyle(SecondaryGlassButtonStyle())
             }
-            if let st = router.lockStatus, !model.running { Text(st).font(.pulse(size: 13)).foregroundColor(.white) }
+            if let st = router.lockStatus, !model.running { Text(st).font(.pulse(size: 13)).foregroundColor(Theme.text) }
         }
         .onAppear {
             if model.chosen.isEmpty { model.chosen = Set(combos.prefix(4).map(\.id)) }
@@ -823,12 +823,12 @@ struct WiFiView: View {
                 ScreenHeader(title: "الواي فاي", subtitle: "شبكاتك والأجهزة المتصلة") {
                     Button("تم") { presentationMode.wrappedValue.dismiss() }.buttonStyle(SecondaryGlassButtonStyle())
                 }
-                if let s = model.status { Text(s).font(.pulse(size: 13)).foregroundColor(.white) }
+                if let s = model.status { Text(s).font(.pulse(size: 13)).foregroundColor(Theme.text) }
 
                 GlassCard(title: "دمج 2.4 و 5GHz", icon: "arrow.triangle.merge") {
                     HStack {
                         Text(model.dbho == nil ? "—" : (model.dbho! ? "مشغّل (شبكة وحدة)" : "مطفي (شبكتين)"))
-                            .font(.pulse(size: 16, weight: .semibold)).foregroundColor(.white)
+                            .font(.pulse(size: 16, weight: .semibold)).foregroundColor(Theme.text)
                         Spacer()
                         if let d = model.dbho {
                             Button(d ? "طفّه" : "شغّله") { confirm = !d }
@@ -845,7 +845,7 @@ struct WiFiView: View {
                     ForEach(model.ssids) { s in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text(s.name).font(.pulse(size: 15, weight: .semibold)).foregroundColor(s.enabled ? .white : Theme.secondaryText)
+                                Text(s.name).font(.pulse(size: 15, weight: .semibold)).foregroundColor(s.enabled ? Theme.text : Theme.secondaryText)
                                 Spacer()
                                 Pill(text: s.band, fg: s.band == "5GHz" ? Theme.purple : Theme.mint, bg: (s.band == "5GHz" ? Theme.purple : Theme.mint).opacity(0.2))
                                 if !s.enabled { Pill(text: "مطفية", fg: Theme.secondaryText, bg: Color.white.opacity(0.1)) }
@@ -863,14 +863,14 @@ struct WiFiView: View {
                         let rssi = Int("\(h["rssi"] ?? "0")") ?? 0
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(name.isEmpty ? "جهاز" : name).font(.pulse(size: 14, weight: .semibold)).foregroundColor(.white)
+                                Text(name.isEmpty ? "جهاز" : name).font(.pulse(size: 14, weight: .semibold)).foregroundColor(Theme.text)
                                 Text("\(h["IPAddress"] ?? "") • \(h["Frequency"] ?? "")").font(.pulse(size: 11)).foregroundColor(Theme.secondaryText)
                                     .environment(\.layoutDirection, .leftToRight)
                             }
                             Spacer()
                             if rssi != 0 {
                                 let q = quality(Double(rssi), excellent: -55, good: -67, fair: -75)
-                                Text("\(rssi) dBm").font(.pulse(size: 13, weight: .bold)).foregroundColor(q?.color ?? .white)
+                                Text("\(rssi) dBm").font(.pulse(size: 13, weight: .bold)).foregroundColor(q?.color ?? Theme.text)
                             }
                         }
                     }

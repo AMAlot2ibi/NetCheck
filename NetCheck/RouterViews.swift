@@ -26,19 +26,19 @@ struct RouterCredentialsCard: View {
                         .foregroundColor(router.connected ? Theme.green : Theme.secondaryText)
                 }
             }
-            .foregroundColor(.white)
+            .foregroundColor(Theme.text)
 
             HStack(spacing: 10) {
                 Image(systemName: router.detected == nil ? "magnifyingglass" : "checkmark.seal.fill")
                     .foregroundColor(router.detected == nil ? Theme.secondaryText : Theme.green)
                 VStack(alignment: .leading, spacing: 2) {
                     if let d = router.detected {
-                        Text(d.name).font(.pulse(size: 15, weight: .bold)).foregroundColor(.white)
+                        Text(d.name).font(.pulse(size: 15, weight: .bold)).foregroundColor(Theme.text)
                         Text("\(d.kindTitle) • \(d.ip)").font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
                             .environment(\.layoutDirection, .leftToRight)
                     } else {
                         Text(router.detecting ? "أدور الراوتر على شبكتك..." : "ما تعرّفت على الراوتر")
-                            .font(.pulse(size: 14, weight: .semibold)).foregroundColor(.white)
+                            .font(.pulse(size: 14, weight: .semibold)).foregroundColor(Theme.text)
                         Text("لازم تكون على واي فاي الراوتر").font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
                     }
                 }
@@ -46,7 +46,7 @@ struct RouterCredentialsCard: View {
                 Button {
                     Task { await router.autoDetect(gateway: net.gatewayGuess); password = "" }
                 } label: {
-                    if router.detecting { ProgressView().tint(.white) } else { Image(systemName: "arrow.clockwise") }
+                    if router.detecting { ProgressView().tint(Theme.text) } else { Image(systemName: "arrow.clockwise") }
                 }
                 .buttonStyle(SecondaryGlassButtonStyle())
                 .disabled(router.detecting)
@@ -67,7 +67,7 @@ struct RouterCredentialsCard: View {
                         Text(p.title)
                             .font(.pulse(size: 13, weight: router.profile == p ? .bold : .regular))
                             .lineLimit(1).minimumScaleFactor(0.7)
-                            .foregroundColor(.white)
+                            .foregroundColor(Theme.text)
                             .frame(maxWidth: .infinity, minHeight: 40)
                             .glassCapsule(highlighted: router.profile == p)
                     }
@@ -111,7 +111,7 @@ struct RouterCredentialsCard: View {
             if let e = router.loginError {
                 Text(e).font(.pulse(size: 13)).foregroundColor(Theme.orange)
             } else if let message {
-                Text(message).font(.pulse(size: 13)).foregroundColor(.white)
+                Text(message).font(.pulse(size: 13)).foregroundColor(Theme.text)
             }
         }
     }
@@ -171,7 +171,7 @@ struct DMZCard: View {
                     Task { await router.loadDevices() }
                 } label: {
                     HStack(spacing: 6) {
-                        if router.devicesLoading { ProgressView().tint(.white) }
+                        if router.devicesLoading { ProgressView().tint(Theme.text) }
                         Image(systemName: "arrow.clockwise")
                         Text("الأجهزة")
                     }
@@ -200,12 +200,12 @@ struct DMZCard: View {
                     HStack(spacing: 10) {
                         Image(systemName: "desktopcomputer").foregroundColor(Theme.cyan)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(selectedName).font(.pulse(size: 15, weight: .semibold)).foregroundColor(.white)
+                            Text(selectedName).font(.pulse(size: 15, weight: .semibold)).foregroundColor(Theme.text)
                             Text(selected.isEmpty ? "اضغط واختر من \(router.devices.count) جهاز" : selected)
                                 .font(.pulse(size: 12, design: .monospaced)).foregroundColor(Theme.secondaryText)
                         }
                         Spacer()
-                        Image(systemName: "chevron.up.chevron.down").foregroundColor(.white)
+                        Image(systemName: "chevron.up.chevron.down").foregroundColor(Theme.text)
                     }
                     .padding(12)
                     .glass(cornerRadius: 14, highlighted: true)
@@ -224,7 +224,7 @@ struct DMZCard: View {
                 }
             }
             if let s = router.portsStatus {
-                Text(s).font(.pulse(size: 13)).foregroundColor(.white)
+                Text(s).font(.pulse(size: 13)).foregroundColor(Theme.text)
             }
             Text("DMZ يفتح كل البورتات للجهاز المختار، ويعطي البلايستيشن غالبًا NAT Type 2. لا تحطه على جوال أو كمبيوتر.")
                 .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
@@ -289,7 +289,7 @@ struct PortsCard: View {
                             Image(systemName: on ? "checkmark.circle.fill" : "circle")
                                 .foregroundColor(on ? Theme.green : Theme.secondaryText)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(g.title).font(.pulse(size: 15, weight: .semibold)).foregroundColor(.white)
+                                Text(g.title).font(.pulse(size: 15, weight: .semibold)).foregroundColor(Theme.text)
                                 Text(g.portsText)
                                     .font(.pulse(size: 11, design: .monospaced))
                                     .foregroundColor(Theme.secondaryText)
@@ -328,11 +328,11 @@ struct PortsCard: View {
             Text("UPnP: \(router.upnp.isEmpty ? "—" : (upnpOn ? "مفعّل" : "مقفل"))")
                 .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
             if let s = router.portsStatus {
-                Text(s).font(.pulse(size: 13)).foregroundColor(.white)
+                Text(s).font(.pulse(size: 13)).foregroundColor(Theme.text)
             }
             if !router.forwards.isEmpty {
                 HStack {
-                    Text("البورتات المفتوحة في الراوتر (\(router.forwards.count))").font(.pulse(size: 13, weight: .semibold)).foregroundColor(.white)
+                    Text("البورتات المفتوحة في الراوتر (\(router.forwards.count))").font(.pulse(size: 13, weight: .semibold)).foregroundColor(Theme.text)
                     Spacer()
                     Button("احذف الكل") { confirmAll = true }
                         .font(.pulse(size: 13, weight: .semibold))
@@ -343,7 +343,7 @@ struct PortsCard: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(f.kind == "sa" ? "\(f.proto) \(f.lan)  (تشغيل \(f.wan))" : "\(f.proto) \(f.wan) → \(f.ip):\(f.lan)")
                                 .font(.pulse(size: 13, weight: .semibold, design: .monospaced))
-                                .foregroundColor(f.enabled ? .white : Theme.secondaryText)
+                                .foregroundColor(f.enabled ? Theme.text : Theme.secondaryText)
                                 .environment(\.layoutDirection, .leftToRight)
                             Text([f.name, f.kindTitle].filter { !$0.isEmpty }.joined(separator: " • "))
                                 .font(.pulse(size: 11)).foregroundColor(Theme.secondaryText)
@@ -434,7 +434,7 @@ struct NRBandCard: View {
                         } label: {
                             Text("n\(b)")
                                 .font(.pulse(size: 14, weight: on ? .bold : .regular, design: .rounded))
-                                .foregroundColor(.white)
+                                .foregroundColor(Theme.text)
                                 .frame(maxWidth: .infinity, minHeight: 44)
                                 .glass(cornerRadius: 12, highlighted: on)
                         }
@@ -476,7 +476,7 @@ struct RawInfoCard: View {
                     Spacer()
                     Image(systemName: "chevron.down").rotationEffect(.degrees(open ? 180 : 0))
                 }
-                .foregroundColor(.white)
+                .foregroundColor(Theme.text)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -514,12 +514,12 @@ struct CurrentDNSCard: View {
                 Text("اضغط فحص عشان أقرأ الإعداد من الراوتر.").font(.pulse(size: 14)).foregroundColor(Theme.secondaryText)
             } else if router.currentDNS["DnsStatus"] == "1" {
                 Text("تلقائي: الأجهزة تاخذ الـ DNS من الراوتر (مزود الخدمة).")
-                    .font(.pulse(size: 15, weight: .semibold)).foregroundColor(.white)
+                    .font(.pulse(size: 15, weight: .semibold)).foregroundColor(Theme.text)
             } else {
                 let p = router.currentDNS["PrimaryDns"] ?? "—"
                 let s = router.currentDNS["SecondaryDns"] ?? ""
                 Text(providerName(p) ?? "يدوي")
-                    .font(.pulse(size: 20, weight: .bold)).foregroundColor(.white)
+                    .font(.pulse(size: 20, weight: .bold)).foregroundColor(Theme.text)
                 InfoRow(label: "الأساسي", value: p)
                 if !s.isEmpty { InfoRow(label: "الاحتياطي", value: s) }
             }
@@ -534,7 +534,7 @@ struct CurrentDNSCard: View {
                 }
             } label: {
                 HStack(spacing: 6) {
-                    if loading { ProgressView().tint(.white) }
+                    if loading { ProgressView().tint(Theme.text) }
                     Text("افحص الـ DNS المثبت")
                 }
             }
@@ -565,7 +565,7 @@ struct NetLogView: View {
                         HStack(spacing: 8) {
                             Circle().fill(router.recording ? Color.red : Theme.secondaryText).frame(width: 10, height: 10)
                             Text(router.recording ? "يسجّل الحين" : "التسجيل موقف")
-                                .font(.pulse(size: 15, weight: .semibold)).foregroundColor(.white)
+                                .font(.pulse(size: 15, weight: .semibold)).foregroundColor(Theme.text)
                         }
                     }
                     .tint(.red)
@@ -587,7 +587,7 @@ struct NetLogView: View {
                         ForEach(Array(router.netLog.enumerated().reversed()), id: \.offset) { _, line in
                             Text(line)
                                 .font(.pulse(size: 11, design: .monospaced))
-                                .foregroundColor(.white)
+                                .foregroundColor(Theme.text)
                                 .lineLimit(8)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(10)
@@ -659,12 +659,12 @@ struct NetworkModeView: View {
                         .buttonStyle(SecondaryGlassButtonStyle())
                 }
 
-                if router.modesLoading { ProgressView().tint(.white).frame(maxWidth: .infinity) }
+                if router.modesLoading { ProgressView().tint(Theme.text).frame(maxWidth: .infinity) }
                 if let e = router.advancedError {
                     Text(e).font(.pulse(size: 13)).foregroundColor(Theme.orange)
                 }
                 if let s = router.advancedStatus {
-                    Text(s).font(.pulse(size: 13)).foregroundColor(.white)
+                    Text(s).font(.pulse(size: 13)).foregroundColor(Theme.text)
                 }
 
                 GlassCard(title: "وضع الشبكة", icon: "antenna.radiowaves.left.and.right") {
@@ -676,7 +676,7 @@ struct NetworkModeView: View {
                             } label: {
                                 Text(o.title)
                                     .font(.pulse(size: 14, weight: current == o.code ? .bold : .regular))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(Theme.text)
                                     .frame(maxWidth: .infinity, minHeight: 44)
                                     .glass(cornerRadius: 14, highlighted: current == o.code)
                             }
@@ -729,7 +729,7 @@ struct NetworkModeView: View {
                     } label: {
                         Text(b.label)
                             .font(.pulse(size: 14, weight: on ? .bold : .regular, design: .rounded))
-                            .foregroundColor(.white)
+                            .foregroundColor(Theme.text)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .glass(cornerRadius: 12, highlighted: on)
                     }
@@ -762,7 +762,7 @@ struct RouterBrowserView: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.pulse(size: 16, weight: .semibold))
-                .foregroundColor(.white)
+                .foregroundColor(Theme.text)
                 .frame(width: 42, height: 42)
                 .glassCapsule()
         }
@@ -782,7 +782,7 @@ struct RouterBrowserView: View {
                         .foregroundColor(Theme.secondaryText)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
-                    if router.isLoading { ProgressView().tint(.white) }
+                    if router.isLoading { ProgressView().tint(Theme.text) }
                     circle("chevron.forward", label: "رجوع") { router.webView.goBack() }
                     circle("chevron.backward", label: "تقدم") { router.webView.goForward() }
                     circle("arrow.clockwise", label: "تحديث") {
@@ -798,7 +798,7 @@ struct RouterBrowserView: View {
             if let s = router.status {
                 VStack {
                     Spacer()
-                    Text(s).font(.pulse(size: 13)).foregroundColor(.white)
+                    Text(s).font(.pulse(size: 13)).foregroundColor(Theme.text)
                         .padding(12)
                         .glass(cornerRadius: 16)
                         .padding()
@@ -869,7 +869,7 @@ struct LockFreqCard: View {
                     ForEach([false, true], id: \.self) { isNR in
                         Button(isNR ? "5G" : "4G") { manualNR = isNR }
                             .font(.pulse(size: 14, weight: manualNR == isNR ? .bold : .regular))
-                            .foregroundColor(.white)
+                            .foregroundColor(Theme.text)
                             .frame(maxWidth: .infinity, minHeight: 40)
                             .glass(cornerRadius: 12, highlighted: manualNR == isNR)
                             .buttonStyle(.plain)
@@ -877,7 +877,7 @@ struct LockFreqCard: View {
                     ForEach(["2", "1"], id: \.self) { code in
                         Button(code == "2" ? "خلية" : "تردد فقط") { manualMode = code }
                             .font(.pulse(size: 14, weight: manualMode == code ? .bold : .regular))
-                            .foregroundColor(.white)
+                            .foregroundColor(Theme.text)
                             .frame(maxWidth: .infinity, minHeight: 40)
                             .glass(cornerRadius: 12, highlighted: manualMode == code)
                             .buttonStyle(.plain)
@@ -931,7 +931,7 @@ struct LockFreqCard: View {
             }
             .buttonStyle(SecondaryGlassButtonStyle())
 
-            if let s = router.lockStatus { Text(s).font(.pulse(size: 13)).foregroundColor(.white) }
+            if let s = router.lockStatus { Text(s).font(.pulse(size: 13)).foregroundColor(Theme.text) }
             Text("القفل على برج يثبّت اتصالك عليه (أفضل إشارة وبنق أثبت)، بس لو البرج طاح أو ضعف بينقطع النت: ارجع اضغط \"فك كل الأقفال\". \"البرج الحالي\" يعبّي الخانات من الإشارة.")
                 .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
         }
@@ -952,7 +952,7 @@ struct LockFreqCard: View {
                 } label: {
                     Text("\(prefix)\(b)")
                         .font(.pulse(size: 13, weight: on ? .bold : .regular, design: .rounded))
-                        .foregroundColor(.white)
+                        .foregroundColor(Theme.text)
                         .frame(maxWidth: .infinity, minHeight: 38)
                         .glass(cornerRadius: 10, highlighted: on)
                 }
@@ -1027,7 +1027,7 @@ struct ConnectedCellView: View {
                     Text("الباندات الملتقطة").font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                     Text(summary)
                         .font(.pulse(size: 30, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
+                        .foregroundColor(Theme.text)
                         .environment(\.layoutDirection, .leftToRight)
                     if !router.caCells.isEmpty {
                         Text("تجميع ترددات (CA): \(router.caCells.count + 1) باند").font(.pulse(size: 13)).foregroundColor(Theme.green)
@@ -1088,7 +1088,7 @@ struct ConnectedCellView: View {
                     }
                 }
 
-                if let st = router.lockStatus { Text(st).font(.pulse(size: 13)).foregroundColor(.white) }
+                if let st = router.lockStatus { Text(st).font(.pulse(size: 13)).foregroundColor(Theme.text) }
                 RawInfoCard()
             }
         }

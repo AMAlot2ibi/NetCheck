@@ -2,21 +2,29 @@ import SwiftUI
 import UIKit
 import CoreText
 
-// MARK: - الألوان (تصميم "نبض حيّ": أسود + برتقالي واحد)
+// MARK: - الألوان (نفس تصميم موقع بِنقة "خريطة النبض": رمادي دافئ + بيج)
+
+extension Color {
+    init(hex: UInt32, opacity: Double = 1) {
+        self.init(.sRGB, red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255, opacity: opacity)
+    }
+}
 
 enum Theme {
-    static let base = Color.black
-    /// اللون الوحيد البارز في التطبيق
-    static let accent = Color(red: 1.0, green: 0.541, blue: 0.239)      // #FF8A3D
+    static let base = Color(hex: 0x262523)          // الخلفية
+    static let text = Color(hex: 0xEDE6DA)          // النص (كريمي دافئ بدل الأبيض)
+    /// اللون البارز (بيج)
+    static let accent = Color(hex: 0xD8BD94)
     static let blue = accent
     static let violet = accent
     static let cyan = accent
-    static let purple = Color(red: 1.0, green: 0.70, blue: 0.50)         // برتقالي فاتح (الرفع)
-    static let green = Color(red: 0.36, green: 0.84, blue: 0.54)         // جيد
-    static let orange = Color(red: 1.0, green: 0.80, blue: 0.30)         // تنبيه (كهرماني)
-    static let mint = Color(white: 0.92)
-    static let secondaryText = Color(white: 0.6)
-    static let line = Color.white.opacity(0.12)
+    static let purple = Color(hex: 0xC8B6E2)        // الرفع (بنفسجي هادي مثل قنوات 5G في الموقع)
+    static let green = Color(hex: 0x9CCB9A)         // جيد
+    static let orange = Color(hex: 0xE8C77A)        // تنبيه
+    static let bad = Color(hex: 0xE39A8F)           // ضعيف
+    static let mint = text
+    static let secondaryText = Color(hex: 0xB3AA9C)
+    static let line = Color(hex: 0xEDE6DA, opacity: 0.12)
 }
 
 // MARK: - الخط: Alexandria (ينزل مع البناء)، وإذا ما توفر يرجع لخط النظام
@@ -66,7 +74,100 @@ extension Font {
 
 struct GlassBackground: View {
     var body: some View {
-        Color.black.ignoresSafeArea()
+        ZStack {
+            Theme.base
+            PulseMapBackground()
+        }
+        .ignoresSafeArea()
+    }
+}
+
+// MARK: - خلفية «خريطة النبض» (نفس الموقع): نقاط باهتة، خطوط من الرياض للمدن، ونبضة تتوسع
+
+private enum PulseMap {
+    static let size = CGSize(width: 1440, height: 900)
+    static let riyadh = CGPoint(x: 720, y: 700)
+    // (المدينة، النقطة، نقطة التحكم بالمنحنى)
+    static let cities: [(String, CGPoint, CGPoint)] = [
+        ("جدة", CGPoint(x: 560, y: 780), CGPoint(x: 640, y: 590)),
+        ("الدمام", CGPoint(x: 820, y: 650), CGPoint(x: 770, y: 540)),
+        ("البحرين", CGPoint(x: 870, y: 635), CGPoint(x: 795, y: 525)),
+        ("دبي", CGPoint(x: 1040, y: 700), CGPoint(x: 880, y: 590)),
+        ("فرانكفورت", CGPoint(x: 300, y: 470), CGPoint(x: 510, y: 360))
+    ]
+    /// نحوّل إحداثيات التصميم (1440×900) لمقاس الشاشة، ونعبّي الشاشة كاملة (مثل slice في الموقع)
+    static func transform(_ canvas: CGSize) -> (scale: CGFloat, dx: CGFloat, dy: CGFloat) {
+        let s = max(canvas.width / size.width, canvas.height / size.height)
+        return (s, (canvas.width - size.width * s) / 2, (canvas.height - size.height * s) / 2)
+    }
+}
+
+struct PulseMapBackground: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Canvas { ctx, size in
+                let (s, dx, dy) = PulseMap.transform(size)
+                let P = { (p: CGPoint) in CGPoint(x: dx + p.x * s, y: dy + p.y * s) }
+                let dot = Color(hex: 0xEDE6DA)
+                // نقاط الخريطة: تبهت كل ما بعدت عن الوسط (مثل القناع البيضاوي في الموقع)
+                let cx = 720.0, cy = 560.0, rx = 680.0, ry = 340.0
+                var y = 11.0
+                while y < 900 {
+                    var x = 11.0
+                    while x < 1440 {
+                        let d = sqrt(pow((x - cx) / rx, 2) + pow((y - cy) / ry, 2))
+                        if d < 1 {
+                            let k = d < 0.7 ? 1 - (d / 0.7) * 0.4 : 0.6 * (1 - (d - 0.7) / 0.3)
+                            let c = P(CGPoint(x: x, y: y)), r = max(0.8, 1.6 * s)
+                            ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(dot.opacity(0.12 * k)))
+                        }
+                        x += 22
+                    }
+                    y += 22
+                }
+                // الخطوط من الرياض للمدن
+                let acc = Theme.accent
+                for (name, city, ctrl) in PulseMap.cities {
+                    var path = Path(); path.move(to: P(PulseMap.riyadh)); path.addQuadCurve(to: P(city), control: P(ctrl))
+                    ctx.stroke(path, with: .color(acc.opacity(0.22)), style: StrokeStyle(lineWidth: 1, dash: [3, 5]))
+                    let c = P(city)
+                    ctx.fill(Path(ellipseIn: CGRect(x: c.x - 4 * s, y: c.y - 4 * s, width: 8 * s, height: 8 * s)), with: .color(acc.opacity(0.5)))
+                    ctx.draw(Text(name).font(.pulse(size: max(9, 12 * s))).foregroundColor(acc.opacity(0.45)), at: CGPoint(x: c.x, y: c.y - 14 * s))
+                }
+                let r = P(PulseMap.riyadh)
+                ctx.fill(Path(ellipseIn: CGRect(x: r.x - 6 * s, y: r.y - 6 * s, width: 12 * s, height: 12 * s)), with: .color(acc))
+                ctx.draw(Text("الرياض").font(.pulse(size: max(9, 12 * s))).foregroundColor(acc.opacity(0.55)), at: CGPoint(x: r.x, y: r.y - 18 * s))
+                // خط النبض تحت
+                var wave = Path(); wave.move(to: P(CGPoint(x: 0, y: 820)))
+                var wx = 0.0, i = 0
+                while wx < 1440 { wx += 20; i += 1; wave.addLine(to: P(CGPoint(x: wx, y: i % 8 == 4 ? 802 : (i % 2 == 1 ? 814 : 820)))) }
+                ctx.stroke(wave, with: .color(acc.opacity(0.25)), lineWidth: 1.5)
+            }
+            .drawingGroup()
+
+            // النبضة حول الرياض (تتوقف لو الجهاز مفعّل تقليل الحركة)
+            if !reduceMotion {
+                TimelineView(.animation) { tl in
+                    Canvas { ctx, size in
+                        let (s, dx, dy) = PulseMap.transform(size)
+                        let k = tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6) / 2.6
+                        let rad = 6 * s * (1 + 8 * k)
+                        let c = CGPoint(x: dx + PulseMap.riyadh.x * s, y: dy + PulseMap.riyadh.y * s)
+                        ctx.stroke(Path(ellipseIn: CGRect(x: c.x - rad, y: c.y - rad, width: rad * 2, height: rad * 2)),
+                                   with: .color(Theme.accent.opacity(0.7 * (1 - k))), lineWidth: 1)
+                    }
+                }
+            }
+
+            // إطار بيج خفيف على الأطراف
+            RadialGradient(stops: [.init(color: .clear, location: 0.45), .init(color: Theme.accent.opacity(0.14), location: 0.85), .init(color: Theme.accent.opacity(0.28), location: 1)],
+                           center: .center, startRadius: 0, endRadius: 900)
+        }
+        .opacity(0.75)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -79,6 +180,7 @@ struct GlassModifier<S: Shape>: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(shape.fill(highlighted ? Theme.accent.opacity(0.08) : Color.white.opacity(0.03)))
+            .background(shape.fill(Theme.base.opacity(0.86)))
             .overlay(shape.stroke(highlighted ? Theme.accent.opacity(0.6) : Theme.line, lineWidth: highlighted ? 1.2 : 1))
     }
 }
@@ -141,7 +243,7 @@ struct SecondaryGlassButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(.pulse(size: 15, weight: .medium))
-                .foregroundColor(.white)
+                .foregroundColor(Theme.text)
                 .padding(.horizontal, 16)
                 .frame(minHeight: 44)
                 .glassCapsule(highlighted: configuration.isPressed)
@@ -178,7 +280,7 @@ struct ScreenHeader<Trailing: View>: View {
                 if let subtitle {
                     Text(subtitle).font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                 }
-                Text(title).font(.pulse(size: 32, weight: .light)).foregroundColor(.white)
+                Text(title).font(.pulse(size: 32, weight: .light)).foregroundColor(Theme.text)
             }
             Spacer(minLength: 8)
             trailing
@@ -205,7 +307,7 @@ struct GlassCard<Content: View>: View {
                     if let icon { Image(systemName: icon).foregroundColor(Theme.cyan) }
                     Text(title).font(.pulse(size: 16, weight: .semibold))
                 }
-                .foregroundColor(.white)
+                .foregroundColor(Theme.text)
             }
             content
         }
@@ -224,7 +326,7 @@ struct InfoRow: View {
         HStack {
             Text(label).foregroundColor(Theme.secondaryText)
             Spacer()
-            Text(value).font(.pulse(size: 15, design: mono ? .monospaced : .default)).foregroundColor(.white)
+            Text(value).font(.pulse(size: 15, design: mono ? .monospaced : .default)).foregroundColor(Theme.text)
         }
         .font(.pulse(size: 15))
     }
@@ -242,7 +344,7 @@ struct GlassField: View {
             .disableAutocorrection(true)
             .textInputAutocapitalization(.never)
             .font(.pulse(size: 16, design: .monospaced))
-            .foregroundColor(.white)
+            .foregroundColor(Theme.text)
             .padding(.horizontal, 14)
             .frame(minHeight: 46)
             .glass(cornerRadius: 14)
@@ -260,7 +362,7 @@ struct GlassSecureField: View {
             .textInputAutocapitalization(.never)
             .disableAutocorrection(true)
             .font(.pulse(size: 16))
-            .foregroundColor(.white)
+            .foregroundColor(Theme.text)
             .padding(.horizontal, 14)
             .frame(minHeight: 46)
             .glass(cornerRadius: 14)
@@ -292,7 +394,7 @@ struct MetricTile: View {
                 Text(value ?? "—")
                     .font(.pulse(size: 24, weight: .bold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundColor(.white)
+                    .foregroundColor(Theme.text)
                     .numericTransition()
                 Text(unit).font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
             }
@@ -310,7 +412,7 @@ struct GlassProgressBar: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.1))
+                Capsule().fill(Theme.text.opacity(0.1))
                 Capsule()
                     .fill(Theme.accent)
                     .frame(width: max(8, geo.size.width * value))

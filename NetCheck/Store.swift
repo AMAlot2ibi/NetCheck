@@ -171,7 +171,7 @@ struct PaywallView: View {
                 .font(.pulse(size: 44))
                 .foregroundColor(Theme.mint)
             Text(store.access == .expired ? "انتهت التجربة المجانية" : "جرّب كل المزايا مجانًا")
-                .font(.pulse(size: 24, weight: .bold)).foregroundColor(.white)
+                .font(.pulse(size: 24, weight: .bold)).foregroundColor(Theme.text)
                 .multilineTextAlignment(.center)
             VStack(alignment: .leading, spacing: 8) {
                 feature("antenna.radiowaves.left.and.right", "إشارة الراوتر ودمج الترددات وقفل الأبراج")
@@ -209,8 +209,8 @@ struct PaywallView: View {
                 Button("استرجاع الشراء") { Task { await store.restore() } }
                     .buttonStyle(SecondaryGlassButtonStyle())
             }
-            if store.busy { ProgressView().tint(.white) }
-            if let m = store.message { Text(m).font(.pulse(size: 13)).foregroundColor(.white).multilineTextAlignment(.center) }
+            if store.busy { ProgressView().tint(Theme.text) }
+            if let m = store.message { Text(m).font(.pulse(size: 13)).foregroundColor(Theme.text).multilineTextAlignment(.center) }
             HStack(spacing: 14) {
                 Link("سياسة الخصوصية", destination: Legal.privacyURL)
                 Link("شروط الاستخدام", destination: Legal.termsURL)
@@ -225,7 +225,7 @@ struct PaywallView: View {
     private func feature(_ icon: String, _ text: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: icon).foregroundColor(Theme.cyan).frame(width: 24)
-            Text(text).font(.pulse(size: 14)).foregroundColor(.white)
+            Text(text).font(.pulse(size: 14)).foregroundColor(Theme.text)
             Spacer(minLength: 0)
         }
     }
@@ -267,7 +267,7 @@ struct TrialBanner: View {
                     Text("اشترِ").fontWeight(.bold)
                 }
                 .font(.pulse(size: 12, weight: .semibold))
-                .foregroundColor(.white)
+                .foregroundColor(Theme.text)
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 .glassCapsule()
             }
