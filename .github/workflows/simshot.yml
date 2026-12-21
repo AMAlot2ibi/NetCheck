@@ -16,7 +16,13 @@ jobs:
             -destination 'generic/platform=iOS Simulator' -derivedDataPath sim CODE_SIGNING_ALLOWED=NO build | grep -E "error:|BUILD" || true
           test -d sim/Build/Products/Debug-iphonesimulator/NetCheck.app
       - run: |
-          DEV=$(xcrun simctl list devices available | grep -E "iPhone 1[5-7]( Pro)? \(" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          DEV=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)['devices']
+          rts=sorted([r for r in d if 'iOS-26' in r], reverse=True)
+          c=[x for r in rts for x in d[r] if x['name'].startswith('iPhone')]
+          print(c[0]['udid'] if c else '')")
+          xcrun simctl list runtimes | grep iOS
           echo "device $DEV"; xcrun simctl boot "$DEV"; sleep 25
           xcrun simctl status_bar "$DEV" override --time 9:41 2>/dev/null || true
           xcrun simctl install "$DEV" sim/Build/Products/Debug-iphonesimulator/NetCheck.app
