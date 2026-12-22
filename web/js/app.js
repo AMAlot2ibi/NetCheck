@@ -5,7 +5,6 @@ import { initLoad, initMonitor, initDNS, initDataCenters } from './tools.js';
 import { initRouter } from './router.js';
 import { initExtUpdate } from './ext-update.js';
 import { warmTestServer } from './test-server.js';
-import { initIdle } from './idle.js';
 import { initAdmin, initPasswordDialog } from './admin.js';
 
 try { performance.setResourceTimingBufferSize(2000); } catch {}
@@ -35,7 +34,7 @@ function startApp(user) {
   document.querySelector('.account').hidden = false; // زر الخروج يقفل الموقع من جديد
   const go = () => {
     auth.hidden = true; app.hidden = false;
-    initSpeed(); initLoad(); initMonitor(); initDNS(); initDataCenters(); initRouter(); initExtUpdate(); warmTestServer(); initPasswordDialog(); initIdle();
+    initSpeed(); initLoad(); initMonitor(); initDNS(); initDataCenters(); initRouter(); initExtUpdate(); warmTestServer(); initPasswordDialog();
     // مين داخل؟ المدير بس يشوف «لوحة التحكم»
     fetch('api/me', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(meInfo => {
       if (!meInfo) return;
