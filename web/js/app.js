@@ -11,8 +11,8 @@ try { performance.setResourceTimingBufferSize(2000); } catch {}
 addEventListener('pingah:clear-timings', () => performance.clearResourceTimings());
 setInterval(() => performance.clearResourceTimings(), 60000);
 
-// كل زيارة تبدأ من جديد: نمسح أي حالة قديمة محفوظة (ما عدا سجل النتائج)
-try { Object.keys(localStorage).filter(k => k.startsWith('pingah.') && k !== 'pingah.results').forEach(k => localStorage.removeItem(k)); } catch {}
+// كل زيارة تبدأ من جديد: نمسح أي حالة قديمة محفوظة (ما عدا سجل النتائج وملفات التثبيت وسجل الإشارة)
+try { Object.keys(localStorage).filter(k => k.startsWith('pingah.') && k !== 'pingah.results' && !k.startsWith('pingah.keep.')).forEach(k => localStorage.removeItem(k)); } catch {}
 
 const views = [...document.querySelectorAll('.view')];
 const tabs = [...document.querySelectorAll('.tabs a')];

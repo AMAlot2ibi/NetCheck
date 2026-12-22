@@ -351,6 +351,33 @@ handlers.fastTargets = async () => {
   };
 };
 
+/* ---------- فحص بورتات جهاز في الشبكة (TCP) ----------
+   fetch ما يقول سبب الفشل، فنقراه من webRequest: مرفوض = مقفول، رد غير مفهوم = فيه برنامج يسمع = مفتوح */
+const portErr = new Map();
+chrome.webRequest.onErrorOccurred.addListener((d) => { const k = /[?&]pgchk=([\w-]+)/.exec(d.url)?.[1]; if (k && portErr.has(k)) portErr.set(k, d.error); }, { urls: ['http://*/*'] });
+// بورتات كروم يمنع الاتصال فيها
+const BLOCKED = new Set([1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]);
+async function probePort(ip, port) {
+  if (BLOCKED.has(port)) return 'blocked';
+  const k = crypto.randomUUID(); portErr.set(k, ''); let late = false;
+  const ctl = new AbortController(); const t = setTimeout(() => { late = true; ctl.abort(); }, 2500);
+  try { await fetch(`http://${ip}:${port}/?pgchk=${k}`, { mode: 'no-cors', cache: 'no-store', credentials: 'omit', redirect: 'manual', signal: ctl.signal }); return 'open'; }
+  catch {
+    if (late) return 'silent';
+    await new Promise(r => setTimeout(r, 30)); const e = portErr.get(k) || '';
+    if (/INVALID_HTTP_RESPONSE|EMPTY_RESPONSE|CONNECTION_CLOSED|CONNECTION_RESET|SOCKET_NOT_CONNECTED|INVALID_REDIRECT|RESPONSE_HEADERS|CONTENT_LENGTH/.test(e)) return 'open';
+    if (/CONNECTION_REFUSED/.test(e)) return 'closed';
+    if (/UNREACHABLE|DISCONNECTED/.test(e)) return 'offline';
+    return /UNSAFE_PORT|BLOCKED/.test(e) ? 'blocked' : 'silent';
+  } finally { clearTimeout(t); portErr.delete(k); ctl.abort(); }
+}
+handlers.portCheck = async ({ ip, ports }) => {
+  assertIP(ip);
+  const q = [...new Set((Array.isArray(ports) ? ports : []).map(Number))].filter(p => Number.isInteger(p) && p > 0 && p < 65536).slice(0, 40); const out = {};
+  await Promise.all(Array.from({ length: 8 }, async () => { while (q.length) { const p = q.shift(); out[p] = await probePort(ip, p); } }));
+  return out;
+};
+
 chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   const fn = handlers[msg?.cmd];
   if (!fn) { reply({ error: 'أمر غير معروف', code: 'BAD_CMD' }); return false; }

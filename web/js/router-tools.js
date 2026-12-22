@@ -4,6 +4,8 @@ import { pref } from './store.js';
 import { SmoothNumber, reveal } from './motion.js';
 import { mountSignal } from './router-signal.js';
 import { mountBands } from './router-bands.js';
+import { mountExtras } from './router-extras.js';
+import { mountPortCheck } from './router-portcheck.js';
 
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const parse = (t) => new DOMParser().parseFromString(t, 'text/xml');
@@ -111,6 +113,8 @@ async function mountTools(box) {
   box.innerHTML = `
     <section class="card rv sig-card" id="cSig" style="margin-top:16px"></section>
     <section class="card rv sig-card" id="cBands" style="margin-top:16px"></section>
+    <div id="cExtras" class="xgrid"></div>
+    <section class="card" id="cPortChk" style="margin-top:16px"></section>
     <div class="grid2" style="margin-top:16px">
       <section class="card rv" id="cMode"><h2 class="ct">وضع الشبكة</h2><div id="modeBody" class="muted small">نقرأ...</div><p class="small" id="modeMsg" role="status"></p></section>
       <section class="card rv" id="cPorts"><h2 class="ct">البورتات والبلايستيشن</h2><div id="portBody"></div><p class="small" id="portMsg" role="status"></p></section>
@@ -123,7 +127,9 @@ async function mountTools(box) {
   const q = (id) => box.querySelector('#' + id);
   // الإشارة تغذي «دمج الترددات» بنفس القراءات (بدون طلبات زيادة على الراوتر)
   const subs = []; mountSignal(q('cSig'), { xget, obj, onData: (s, x) => subs.forEach(f => f(s, x)) });
-  mountBands(q('cBands'), { xget, xpost, isOK, onSignal: (f) => subs.push(f) });
+  const bands = mountBands(q('cBands'), { xget, xpost, isOK, onSignal: (f) => subs.push(f) });
+  mountExtras(q('cExtras'), { bands, onSignal: (f) => subs.push(f) });
+  const pc = mountPortCheck(q('cPortChk'), { xget, obj }); q('devBody').addEventListener('port:check', (e) => pc.open(e.detail));
   // لو الراوتر ما يدعم قفل الترددات نعرض نطاقات الشبكة (الطريقة العامة) في بطاقة الشبكة
   let bandsFallback = false; q('cBands').addEventListener('bands:unsupported', () => { bandsFallback = true; modes(q, true); });
   modes(q, false); ports(q); dns(q); devices(q); wifi(q);
@@ -273,7 +279,7 @@ async function devices(q) {
     const isStatic = (mac) => statics.some(s => (s.HostHw || '').toLowerCase() === (mac || '').toLowerCase());
     body.innerHTML = `<div style="overflow:auto"><table class="tbl"><thead><tr><th>الجهاز</th><th>IP</th><th></th></tr></thead><tbody>${hosts.map((d, i) => `
       <tr><td>${h(d.name || 'جهاز')}${/ps5|playstation/i.test(d.name) ? ' <span style="color:var(--acc)">●</span>' : ''}</td><td dir="ltr">${h(d.ip)}</td>
-      <td>${isStatic(d.mac) ? `<button type="button" class="link" data-un="${i}">إلغاء الثبات</button>` : `<button type="button" class="link" data-fix="${i}">ثبّت IP</button>`} · <button type="button" class="link" data-ps="${i}">هذا البلايستيشن</button></td></tr>`).join('')}</tbody></table></div>`;
+      <td>${isStatic(d.mac) ? `<button type="button" class="link" data-un="${i}">إلغاء الثبات</button>` : `<button type="button" class="link" data-fix="${i}">ثبّت IP</button>`} · <button type="button" class="link" data-ps="${i}">هذا البلايستيشن</button> · <button type="button" class="link" data-chk="${i}">افحص بورتاته</button></td></tr>`).join('')}</tbody></table></div>`;
     const write = async (mac, ipv, add) => {
       const list = statics.filter(s => (s.HostHw || '').toLowerCase() !== mac.toLowerCase() && s.HostIp !== ipv).map(s => ({ mac: s.HostHw, ip: s.HostIp, en: s.HostEnabled || '1' }));
       if (add) list.push({ mac, ip: ipv, en: '1' });
@@ -282,6 +288,7 @@ async function devices(q) {
     };
     body.querySelectorAll('[data-fix]').forEach(b => b.onclick = async () => { const d = hosts[+b.dataset.fix]; try { const t = await write(d.mac, d.ip, true); say(msg, isOK(t) ? `${d.name || d.ip} صار IP ثابت ${d.ip}.` : 'ما تم.', isOK(t)); } catch (e) { say(msg, errText(e), false); } load(); });
     body.querySelectorAll('[data-un]').forEach(b => b.onclick = async () => { const d = hosts[+b.dataset.un]; try { const t = await write(d.mac, d.ip, false); say(msg, isOK(t) ? 'ألغينا الثبات.' : 'ما تم.', isOK(t)); } catch (e) { say(msg, errText(e), false); } load(); });
+    body.querySelectorAll('[data-chk]').forEach(b => b.onclick = () => body.dispatchEvent(new CustomEvent('port:check', { detail: hosts[+b.dataset.chk].ip })));
     body.querySelectorAll('[data-ps]').forEach(b => b.onclick = () => { const d = hosts[+b.dataset.ps]; pref.set('psIP', d.ip); const f = q('psIP'); if (f) f.value = d.ip; say(msg, `حفظنا ${d.ip} كـ IP البلايستيشن في قسم البورتات.`, true); });
   };
   load();
