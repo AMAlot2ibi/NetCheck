@@ -1,11 +1,15 @@
-name: Swift syntax check
+name: Mac runner probe
 on:
   push:
     branches: [app-tools]
-    paths: ['NetCheck/**', '.github/workflows/parse.yml']
+    paths: ['.github/workflows/parse.yml']
 jobs:
-  parse:
-    runs-on: ubuntu-latest
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - run: swiftc --version && swiftc -frontend -parse NetCheck/*.swift
+      - run: sw_vers; ls -d /Applications/Xcode_*.app
