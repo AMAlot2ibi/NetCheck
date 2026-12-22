@@ -1,5 +1,5 @@
 // تغيير الرقم السري للشخص الداخل (المدير أو أي مستخدم)، ويبقى داخل بجلسة جديدة
-import { COOKIE, SESSION_DAYS, changeOwnPassword, makeSession, logEvent } from '../../lib/auth.js';
+import { sessionCookie, changeOwnPassword, makeSession, logEvent } from '../../lib/auth.js';
 
 export async function onRequestPost(context) {
   const { request, env, data } = context;
@@ -11,5 +11,5 @@ export async function onRequestPost(context) {
   if (r.error) return Response.json({ error: r.error }, { status: 400 });
   context.waitUntil(logEvent(env, request, { type: 'password_self', u: r.name }));
   const val = await makeSession(env, r); // الجلسات القديمة (أجهزة ثانية) تطلع، وهذا الجهاز يكمل
-  return Response.json({ ok: true }, { headers: { 'Set-Cookie': `${COOKIE}=${encodeURIComponent(val)}; Path=/; Max-Age=${SESSION_DAYS * 86400}; HttpOnly; Secure; SameSite=Lax`, 'cache-control': 'no-store' } });
+  return Response.json({ ok: true }, { headers: { 'Set-Cookie': sessionCookie(val), 'cache-control': 'no-store' } });
 }
