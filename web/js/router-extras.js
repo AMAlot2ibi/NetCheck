@@ -51,6 +51,7 @@ export function mountExtras(root, { bands, onSignal }) {
   const $ = (id) => root.querySelector('#' + id);
   const alive = () => root.isConnected;
   let working = false, gaming = false, abort = null;
+  window.__pingahBusy = () => alive() && (working || gaming);
 
   /* ---------- ملفات التثبيت ---------- */
   const profMsg = (t) => ($('pfMsg').textContent = t);

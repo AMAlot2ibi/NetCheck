@@ -2,7 +2,7 @@
 // المدير من المتغيرات السرية SITE_USER و SITE_PASS، وباقي المستخدمين ينشئهم المدير من لوحة التحكم
 // عدّاد المحاولات والحسابات والسجل في Workers KV (AUTH_KV)
 
-import { COOKIE, SESSION_DAYS, checkLogin, makeSession, readSession, logEvent } from '../lib/auth.js';
+import { COOKIE, sessionCookie, checkLogin, makeSession, readSession, logEvent } from '../lib/auth.js';
 
 const MAX_TRIES = 3;
 const LOCK_SECONDS = 15 * 60;
@@ -76,7 +76,7 @@ export async function onRequest(context) {
   if (url.pathname === '/__logout') {
     const who = await readSession(request, env);
     if (who) context.waitUntil(logEvent(env, request, { type: 'logout', u: who.name }));
-    return new Response(null, { status: 302, headers: { Location: '/', 'Set-Cookie': `${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax` } });
+    return new Response(null, { status: 302, headers: { Location: url.searchParams.has('idle') ? '/?idle=1' : '/', 'Cache-Control': 'no-store', 'Set-Cookie': `${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax` } });
   }
 
   if (url.pathname === '/__login' && request.method === 'POST') {
@@ -95,7 +95,10 @@ export async function onRequest(context) {
       await putFails(env, ip, { count: 0, until: 0 });
       context.waitUntil(logEvent(env, request, { type: 'login', u: who.name }));
       const val = await makeSession(env, who);
-      return new Response(null, { status: 303, headers: { Location: '/', 'Set-Cookie': `${COOKIE}=${encodeURIComponent(val)}; Path=/; Max-Age=${SESSION_DAYS * 86400}; HttpOnly; Secure; SameSite=Lax` } });
+      const headers = new Headers({ Location: '/', 'Cache-Control': 'no-store' });
+      headers.append('Set-Cookie', sessionCookie(val));
+      headers.append('Set-Cookie', 'pg_new=1; Path=/; Max-Age=60; Secure; SameSite=Lax'); // علامة "توه دخل": الصفحة تقراها مرة وحدة وتمسحها
+      return new Response(null, { status: 303, headers });
     }
     f.count += 1;
     const locked = f.count >= MAX_TRIES;
@@ -111,5 +114,5 @@ export async function onRequest(context) {
   }
 
   if (url.pathname.startsWith('/api/')) return new Response('unauthorized', { status: 401 });
-  return page();
+  return page(url.searchParams.has('idle') ? { msg: 'طلعناك لأن مرت 15 دقيقة بدون تفاعل. سجّل دخولك من جديد.' } : {});
 }
