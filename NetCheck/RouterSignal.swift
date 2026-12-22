@@ -399,7 +399,7 @@ struct SignalTab: View {
     }
 
     private func reportText() -> String {
-        var t = "NetCheck signal report\n\n[signal]\n"
+        var t = "Pingah signal report\n\n[signal]\n"
         for k in router.signal.keys.sorted() { t += "\(k)=\(router.signal[k] ?? "")\n" }
         t += "\nplmn=\(router.plmnNumeric ?? "")\n\n"
         t += router.probeReport

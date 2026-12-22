@@ -265,7 +265,7 @@ struct SpeedView: View {
             #if STORE
             HStack(spacing: 8) {
                 Image(systemName: "server.rack").foregroundColor(Theme.cyan)
-                Text(store.premium && !PremiumServers.servers.isEmpty ? "سيرفرات NetCheck (الأفضل)" : "سيرفر Cloudflare (الأقرب)")
+                Text(store.premium && !PremiumServers.servers.isEmpty ? "سيرفرات بِنقة (الأفضل)" : "سيرفر Cloudflare (الأقرب)")
                     .font(.pulse(size: 14, weight: .semibold)).foregroundColor(Theme.text)
                 Spacer()
             }

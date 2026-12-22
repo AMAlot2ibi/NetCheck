@@ -17,7 +17,7 @@ targets:
     info:
       path: NetCheck/Info.plist
       properties:
-        CFBundleDisplayName: NetCheck
+        CFBundleDisplayName: "بِنقة"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen:
@@ -58,7 +58,7 @@ targets:
     info:
       path: NetCheckStore/Info.plist
       properties:
-        CFBundleDisplayName: NetCheck
+        CFBundleDisplayName: "بِنقة"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen:

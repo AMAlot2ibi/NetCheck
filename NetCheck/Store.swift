@@ -301,7 +301,7 @@ enum PremiumServers {
             guard let ping = URL(string: s.base + "/backend/empty.php"),
                   let down = URL(string: s.base + "/backend/garbage.php?ckSize=100"),
                   let up = URL(string: s.base + "/backend/empty.php") else { return nil }
-            return SpeedServer(label: "NetCheck • \(s.name)", pingURL: ping, downloadURL: down, uploadURL: up)
+            return SpeedServer(label: "بِنقة • \(s.name)", pingURL: ping, downloadURL: down, uploadURL: up)
         }
     }
 }
