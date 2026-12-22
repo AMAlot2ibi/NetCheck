@@ -145,9 +145,11 @@ func cacheBusted(_ url: URL) -> URL {
 // MARK: - بنق حقيقي: زمن فتح اتصال TCP مع السيرفر (قريب جدًا من ping العادي)
 
 enum TCPPing {
-    static func once(host: String, port: UInt16, timeout: TimeInterval = 2) async -> Double? {
+    static func once(host: String, port: UInt16, timeout: TimeInterval = 2, wifiOnly: Bool = false) async -> Double? {
         await withCheckedContinuation { cont in
-            let conn = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+            let params = NWParameters.tcp
+            if wifiOnly { params.prohibitedInterfaceTypes = [.cellular] }   // ما ننتقل لبيانات الجوال لو الراوتر مقطوع
+            let conn = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: params)
             let queue = DispatchQueue(label: "netcheck.tcpping")
             var done = false
             var t0 = CFAbsoluteTimeGetCurrent()

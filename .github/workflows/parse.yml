@@ -1,0 +1,11 @@
+name: Swift syntax check
+on:
+  push:
+    branches: [app-tools]
+    paths: ['NetCheck/**', '.github/workflows/parse.yml']
+jobs:
+  parse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: swiftc --version && swiftc -frontend -parse NetCheck/*.swift

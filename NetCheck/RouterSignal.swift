@@ -10,13 +10,14 @@ struct RouterSignalView: View {
     @AppStorage("signalTab") private var tab = 0
 
     private let tabs: [(String, String)] = [("إشارة الراوتر", "antenna.radiowaves.left.and.right"),
-                                            ("دمج الترددات", "square.3.layers.3d")]
+                                            ("دمج الترددات", "square.3.layers.3d"),
+                                            ("أدوات ذكية", "wand.and.stars")]
 
     var body: some View {
         ZStack(alignment: .bottom) {
             GlassBackground()
             Group {
-                if tab == 0 || !store.unlocked { SignalTab(close: close) } else { BandsTab(close: close) }
+                if tab == 0 || !store.unlocked { SignalTab(close: close) } else if tab == 2 { ToolsTab(close: close) } else { BandsTab(close: close) }
             }
             if store.unlocked {
                 tabBar
@@ -29,6 +30,7 @@ struct RouterSignalView: View {
         .task {
             if router.plmnNumeric == nil { await router.loadPLMN() }
             if router.lockLTE == nil { await router.loadLockFreq() }
+            RouterTools.shared.attach(router)
             await router.probeCellInfo()
             await router.refreshNeighbors()
             var n = 0
@@ -567,6 +569,10 @@ struct BandsTab: View {
     @State private var lastRead = Date()
     @AppStorage("bandsAutoApply") private var autoApply = true
     @State private var pending: Task<Void, Never>?
+    @State private var primLTE: Int?
+    @State private var primNR: Int?
+    @State private var primDirty = false
+    @ObservedObject private var tools = RouterTools.shared
 
     private var lockedNR: Set<Int> { router.lockNR?.mode == "3" ? Set(router.lockNR?.bands ?? []) : [] }
     private var lockedLTE: Set<Int> { router.lockLTE?.mode == "3" ? Set(router.lockLTE?.bands ?? []) : [] }
@@ -577,7 +583,7 @@ struct BandsTab: View {
         return lockedLTE.isEmpty || lockedLTE.isSuperset(of: all) || lockedLTE.count >= 8
     }
     private var nrAuto: Bool { lockedNR.isEmpty || lockedNR.isSuperset(of: Set(RouterBands.nrCommon)) || lockedNR.count >= 6 }
-    private var autoMode: Bool { lteAuto && nrAuto }
+    private var autoMode: Bool { lteAuto && nrAuto && !(router.lockLTE?.isCell ?? false) && !(router.lockNR?.isCell ?? false) }
 
     /// الباندات اللي الراوتر شغال عليها الحين
     private var activeLTE: Set<Int> {
@@ -590,56 +596,11 @@ struct BandsTab: View {
     }
 
     private var applied: Bool {
-        guard !selLTE.isEmpty else { return false }
+        guard !selLTE.isEmpty, !primDirty else { return false }
         return !lteAuto && selLTE == lockedLTE && (nrAuto ? selNR.isEmpty || selNR == activeNR : selNR == lockedNR)
     }
 
-    // القنوات اللي يسمعها المودم: الحالية + الجيران
-    private var channels: [HeardChannel] {
-        let s = router.signal
-        var list: [HeardChannel] = []
-        let allEntries = BandEntry.parse(s["band"] ?? "")
-        let sec = router.nrSecCells
-        let entries = sec.isEmpty ? allEntries : allEntries.filter { !$0.nr }
-        var nrIndex = 0
-        for e in entries {
-            var rsrp: Double?
-            var pci: String?
-            if !e.nr { rsrp = signalValue(s["rsrp"]); pci = s["pci"] }
-            else if nrIndex == 0 { rsrp = signalValue(s["nrrsrp"]); pci = s["nrpci"]; nrIndex += 1 }
-            else { nrIndex += 1 }
-            var cells: [[String: String]] = [["pci": pci ?? "—", "rsrp": rsrp.map { "\(Int($0))" } ?? "", "serving": "1"]]
-            if !e.nr { cells += router.neighborPCIs.filter { $0 != pci }.map { ["pci": $0] } }
-            if !list.contains(where: { $0.channel == e.freq && $0.nr == e.nr }) {
-                list.append(HeardChannel(nr: e.nr, band: e.number, channel: e.freq, rsrp: rsrp, cells: cells, serving: true))
-            }
-        }
-        for c in sec {
-            let cell = ["pci": c.pci, "rsrp": c.rsrp, "sinr": c.sinr, "rsrq": c.rsrq]
-            if let i = list.firstIndex(where: { $0.nr && $0.channel == c.arfcn }) {
-                if !list[i].cells.contains(where: { $0["pci"] == c.pci }) { list[i].cells.append(cell) }
-            } else {
-                list.append(HeardChannel(nr: true, band: c.number, channel: c.arfcn, rsrp: signalValue(c.rsrp), cells: [cell], serving: false))
-            }
-        }
-        if entries.isEmpty, let b = s["band"], let f = s["earfcn"] {
-            list.append(HeardChannel(nr: false, band: b.filter(\.isNumber), channel: f.filter(\.isNumber), rsrp: signalValue(s["rsrp"]),
-                                     cells: [["pci": s["pci"] ?? "—", "rsrp": s["rsrp"] ?? ""]], serving: true))
-        }
-        for c in router.neighborCells {
-            let ch = (c["earfcn"] ?? c["arfcn"] ?? c["nrarfcn"] ?? c["freq"] ?? c["dl_earfcn"] ?? "").filter(\.isNumber)
-            guard !ch.isEmpty else { continue }
-            let nr = (Int(ch) ?? 0) >= 100_000 || (c["band"] ?? "").lowercased().hasPrefix("n") || c.keys.contains { $0.hasPrefix("nr") }
-            let r = signalValue(c["rsrp"] ?? c["nrrsrp"])
-            if let i = list.firstIndex(where: { $0.channel == ch && $0.nr == nr }) {
-                if !list[i].cells.contains(where: { $0["pci"] == c["pci"] }) { list[i].cells.append(c) }
-                if let r, r > (list[i].rsrp ?? -200), !list[i].serving { list[i].rsrp = r }
-            } else {
-                list.append(HeardChannel(nr: nr, band: (c["band"] ?? "").filter(\.isNumber), channel: ch, rsrp: r, cells: [c], serving: false))
-            }
-        }
-        return list
-    }
+    private var channels: [HeardChannel] { router.heardChannels }
 
     private func nearbyCount(_ b: BandInfo) -> Int {
         channels.filter { $0.nr == b.nr && $0.band == "\(b.num)" }.count
@@ -667,10 +628,10 @@ struct BandsTab: View {
             }
 
             header("ترددات الجيل الخامس (5G NR)", "اختر ترددات 5G تندمج مع شبكة 4G (وضع NSA)", "bolt.fill")
-            GlassCard { bandList(BandInfo.nrList, sel: $selNR) }
+            GlassCard { bandList(BandInfo.nrList, sel: $selNR); primaryRow(nr: true) }.disabled(tools.busy)
 
             header("ترددات الجيل الرابع (4G LTE)", "اختر تردد أو أكثر لدمج الترددات (2CA / 3CA / 4CA)", "antenna.radiowaves.left.and.right")
-            GlassCard { bandList(BandInfo.lteList, sel: $selLTE) }
+            GlassCard { bandList(BandInfo.lteList, sel: $selLTE); primaryRow(nr: false) }.disabled(tools.busy)
 
             HStack {
                 header("قنوات يسمعها المودم الآن", "قراءة ما تقطع النت. اضغط على قناة تشوف خلاياها وتثبّت على وحدة منها (تثبيت البرج).", "dot.radiowaves.left.and.right")
@@ -693,6 +654,8 @@ struct BandsTab: View {
                 }
             }
 
+            ManualLockCard()
+
             Button { if !applied { confirmApply = true } } label: {
                 Label(pending != nil ? "يتطبق بعد ثواني..." : (applied ? "مثبّت في الراوتر" : "ثبّت في الراوتر"),
                       systemImage: applied ? "checkmark.seal.fill" : "square.and.arrow.down")
@@ -702,7 +665,7 @@ struct BandsTab: View {
                     .glass(cornerRadius: 27, highlighted: !applied)
             }
             .buttonStyle(.plain)
-            .disabled(selLTE.isEmpty)
+            .disabled(selLTE.isEmpty || tools.busy)
 
             Button { confirmUnlock = true } label: {
                 Label("إلغاء التثبيت والعودة للاختيار التلقائي", systemImage: "lock.open")
@@ -726,19 +689,19 @@ struct BandsTab: View {
         .confirmationDialog("تثبّت الراوتر على الترددات المختارة؟", isPresented: $confirmApply, titleVisibility: .visible) {
             Button("ثبّت") {
                 Task {
-                    await router.applyLock(lte: .init(mode: "3", bands: selLTE.sorted()),
-                                           nr: selNR.isEmpty ? router.lockNR : .init(mode: "3", bands: selNR.sorted()))
+                    await applySelection()
                 }
             }
             Button("إلغاء", role: .cancel) {}
         } message: {
-            Text("4G: " + selLTE.sorted().map { "B\($0)" }.joined(separator: " + ") + "\n5G: " + (selNR.isEmpty ? "بدون تغيير" : selNR.sorted().map { "n\($0)" }.joined(separator: " + ")))
+            Text("4G: " + ordered(selLTE, primLTE).map { "B\($0)" }.joined(separator: " + ") + "\n5G: " + (selNR.isEmpty ? "بدون تغيير" : ordered(selNR, primNR).map { "n\($0)" }.joined(separator: " + ")))
         }
         .confirmationDialog("ترجع الراوتر للاختيار التلقائي؟", isPresented: $confirmUnlock, titleVisibility: .visible) {
             Button("ايه، فك التثبيت") {
                 let lte = router.supportedLTEBands.isEmpty ? RouterBands.common : router.supportedLTEBands
                 Task {
                     await router.applyLock(lte: .init(mode: "3", bands: lte), nr: .init(mode: "3", bands: RouterBands.nrCommon))
+                    tools.fillManual(router, force: true)
                     syncSelection()
                 }
             }
@@ -754,6 +717,52 @@ struct BandsTab: View {
         loaded = true
         selLTE = lteAuto ? activeLTE : lockedLTE
         selNR = nrAuto ? activeNR : lockedNR
+        primLTE = lteAuto ? nil : router.lockLTE?.bands.first
+        primNR = nrAuto ? nil : router.lockNR?.bands.first
+        primDirty = false
+    }
+
+    /// الأساسي أول في الأمر، وبعده الباقي بالترتيب
+    private func ordered(_ sel: Set<Int>, _ prim: Int?) -> [Int] {
+        let a = sel.sorted()
+        guard let prim, sel.contains(prim) else { return a }
+        return [prim] + a.filter { $0 != prim }
+    }
+
+    private func applySelection() async {
+        let r = await router.applyLockChecked(lte: .init(mode: "3", bands: ordered(selLTE, primLTE)),
+                                              nr: selNR.isEmpty ? router.lockNR : .init(mode: "3", bands: ordered(selNR, primNR)))
+        if r.ok { primDirty = false; tools.fillManual(router, force: true) }
+    }
+
+    @ViewBuilder
+    private func primaryRow(nr: Bool) -> some View {
+        let sel = nr ? selNR : selLTE
+        let prim = nr ? primNR : primLTE
+        if sel.count > 1 {
+            VStack(alignment: .leading, spacing: 8) {
+                FieldLabel("الأساسي")
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], spacing: 8) {
+                    ForEach(sel.sorted(), id: \.self) { b in
+                        Button {
+                            if nr { primNR = b } else { primLTE = b }
+                            primDirty = true
+                            scheduleApply()
+                        } label: {
+                            Text((nr ? "N" : "B") + "\(b) " + (prim == b ? "أساسي" : "ثانوي"))
+                                .font(.pulse(size: 14, weight: prim == b ? .semibold : .regular))
+                                .foregroundColor(prim == b ? Theme.accent : Theme.text)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .glass(cornerRadius: 22, highlighted: prim == b)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Text("هذا يحط الباند أول في الأمر، والبرج له القرار الأخير. للتحكم الأدق ثبّت التردد من «تثبيت يدوي» تحت.")
+                    .font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
+            }
+            .padding(.top, 8)
+        }
     }
 
     private func scheduleApply() {
@@ -762,8 +771,7 @@ struct BandsTab: View {
         pending = Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             if Task.isCancelled { return }
-            await router.applyLock(lte: .init(mode: "3", bands: selLTE.sorted()),
-                                   nr: selNR.isEmpty ? router.lockNR : .init(mode: "3", bands: selNR.sorted()))
+            await applySelection()
             pending = nil
         }
     }
@@ -918,6 +926,7 @@ struct ChannelCellsSheet: View {
     @Environment(\.presentationMode) private var presentationMode
     let channel: HeardChannel
     @State private var confirmPCI: String?
+    @State private var added: String?
 
     var body: some View {
         ZStack {
@@ -941,6 +950,10 @@ struct ChannelCellsSheet: View {
                                     .environment(\.layoutDirection, .leftToRight)
                             }
                             Spacer()
+                            Button { added = RouterTools.shared.addManual(nr: channel.nr, LockItem(band: channel.band, freq: channel.channel, pci: pci)) ?? "انضافت للقائمة اليدوية. احفظها من «تثبيت يدوي»." } label: { Image(systemName: "plus") }
+                                .buttonStyle(SecondaryGlassButtonStyle())
+                                .disabled(Int(pci) == nil || Int(channel.band) == nil)
+                                .accessibilityLabel("أضف للقائمة اليدوية")
                             Button("ثبّت عليها") { confirmPCI = pci }
                                 .buttonStyle(SecondaryGlassButtonStyle())
                                 .disabled(Int(pci) == nil || Int(channel.band) == nil)
@@ -948,6 +961,7 @@ struct ChannelCellsSheet: View {
                         .padding(10)
                         .glass(cornerRadius: 14)
                     }
+                    if let added { Text(added).font(.pulse(size: 13)).foregroundColor(Theme.accent) }
                     if let st = router.lockStatus { Text(st).font(.pulse(size: 13)).foregroundColor(Theme.text) }
                     Text("التثبيت على خلية يخلي الراوتر يتصل عليها بس. إذا ضعفت بينقطع النت، فكّه من \"إلغاء التثبيت\".")
                         .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
@@ -964,9 +978,59 @@ struct ChannelCellsSheet: View {
                 Task {
                     if channel.nr { await router.applyLock(lte: router.lockLTE, nr: side) }
                     else { await router.applyLock(lte: side, nr: router.lockNR) }
+                    RouterTools.shared.fillManual(router, force: true)
                 }
             }
             Button("إلغاء", role: .cancel) {}
         }
+    }
+}
+
+extension RouterController {
+    // القنوات اللي يسمعها المودم: الحالية + الجيران
+    var heardChannels: [HeardChannel] {
+        let s = signal
+        var list: [HeardChannel] = []
+        let allEntries = BandEntry.parse(s["band"] ?? "")
+        let sec = nrSecCells
+        let entries = sec.isEmpty ? allEntries : allEntries.filter { !$0.nr }
+        var nrIndex = 0
+        for e in entries {
+            var rsrp: Double?
+            var pci: String?
+            if !e.nr { rsrp = signalValue(s["rsrp"]); pci = s["pci"] }
+            else if nrIndex == 0 { rsrp = signalValue(s["nrrsrp"]); pci = s["nrpci"]; nrIndex += 1 }
+            else { nrIndex += 1 }
+            var cells: [[String: String]] = [["pci": pci ?? "—", "rsrp": rsrp.map { "\(Int($0))" } ?? "", "serving": "1"]]
+            if !e.nr { cells += neighborPCIs.filter { $0 != pci }.map { ["pci": $0] } }
+            if !list.contains(where: { $0.channel == e.freq && $0.nr == e.nr }) {
+                list.append(HeardChannel(nr: e.nr, band: e.number, channel: e.freq, rsrp: rsrp, cells: cells, serving: true))
+            }
+        }
+        for c in sec {
+            let cell = ["pci": c.pci, "rsrp": c.rsrp, "sinr": c.sinr, "rsrq": c.rsrq]
+            if let i = list.firstIndex(where: { $0.nr && $0.channel == c.arfcn }) {
+                if !list[i].cells.contains(where: { $0["pci"] == c.pci }) { list[i].cells.append(cell) }
+            } else {
+                list.append(HeardChannel(nr: true, band: c.number, channel: c.arfcn, rsrp: signalValue(c.rsrp), cells: [cell], serving: false))
+            }
+        }
+        if entries.isEmpty, let b = s["band"], let f = s["earfcn"] {
+            list.append(HeardChannel(nr: false, band: b.filter(\.isNumber), channel: f.filter(\.isNumber), rsrp: signalValue(s["rsrp"]),
+                                     cells: [["pci": s["pci"] ?? "—", "rsrp": s["rsrp"] ?? ""]], serving: true))
+        }
+        for c in neighborCells {
+            let ch = (c["earfcn"] ?? c["arfcn"] ?? c["nrarfcn"] ?? c["freq"] ?? c["dl_earfcn"] ?? "").filter(\.isNumber)
+            guard !ch.isEmpty else { continue }
+            let nr = (Int(ch) ?? 0) >= 100_000 || (c["band"] ?? "").lowercased().hasPrefix("n") || c.keys.contains { $0.hasPrefix("nr") }
+            let r = signalValue(c["rsrp"] ?? c["nrrsrp"])
+            if let i = list.firstIndex(where: { $0.channel == ch && $0.nr == nr }) {
+                if !list[i].cells.contains(where: { $0["pci"] == c["pci"] }) { list[i].cells.append(c) }
+                if let r, r > (list[i].rsrp ?? -200), !list[i].serving { list[i].rsrp = r }
+            } else {
+                list.append(HeardChannel(nr: nr, band: (c["band"] ?? "").filter(\.isNumber), channel: ch, rsrp: r, cells: [c], serving: false))
+            }
+        }
+        return list
     }
 }

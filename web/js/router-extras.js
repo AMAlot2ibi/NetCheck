@@ -88,7 +88,7 @@ export function mountExtras(root, { bands, onSignal }) {
   const candidates = () => bands.channels().flatMap(c => c.cells.map(x => ({ nr: c.nr, band: String(c.band), freq: String(c.channel), pci: String(x.pci ?? ''), rsrp: num(x.rsrp), serving: x.serving === '1' })))
     .filter(c => /^\d+$/.test(c.pci) && /^\d+$/.test(c.band) && c.band !== '0' && /^\d+$/.test(c.freq));
   const cName = (c) => `${c.nr ? 'n' : 'B'}${c.band} • PCI ${c.pci}`;
-  const onCell = (c) => { const { sig } = bands.signal(); return c.nr ? bands.channels().some(x => x.nr && x.channel === c.freq && x.cells.some(y => String(y.pci) === c.pci)) : String(sig.pci ?? '') === c.pci; };
+  const onCell = (c) => { const { sig } = bands.signal(); const { extra } = bands.signal(); return c.nr ? [sig.nrpci, extra.nrpci, extra.scc_pci].some(p => String(p ?? '') === c.pci) || String(extra.nrseccell_list || '').split(';').some(p => { const f = p.split(',').map(z => z.trim()); return f[0] === c.freq && f[3] === c.pci; }) : String(sig.pci ?? '') === c.pci; };
   /** يثبّت، ينتظر النت يرجع، يتأكد إنه على نفس الخلية، ويقيس */
   const testCell = async (c, orig, { quick, signal, say }) => {
     const k = c.nr ? 'nr' : 'lte', side = bands.cellSide(k, [{ band: c.band, freq: c.freq, pci: c.pci }]);

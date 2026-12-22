@@ -944,12 +944,36 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
 
     // MARK: قفل الترددات / البرج (صفحة المطورين: /api/net/lock-freq)
 
-    struct LockSide: Equatable {
+    struct LockSide: Codable, Equatable {
         var mode: String          // 3 = نطاقات، 1 = تردد، 2 = خلية (تردد + PCI)، 0 = بدون قفل
-        var bands: [Int]
-        var freq: String = ""
-        var pci: String = ""
+        var bands: [Int]          // الأول أساسي
+        var items: [LockItem]     // الترددات في وضع 1 و 2 (الأول أساسي)
+        var all: [Int]            // قائمة النطاقات المسموحة اللي يحفظها الراوتر مع أي وضع
+
+        init(mode: String, bands: [Int], freq: String = "", pci: String = "", items: [LockItem] = [], all: [Int] = []) {
+            self.mode = mode
+            self.bands = bands
+            self.all = all
+            self.items = items.isEmpty && !freq.isEmpty ? [LockItem(band: bands.first.map(String.init) ?? "", freq: freq, pci: pci)] : items
+        }
+
+        var freq: String { items.first?.freq ?? "" }
+        var pci: String { items.first?.pci ?? "" }
+        var isCell: Bool { mode == "1" || mode == "2" }
+
+        func text(nr: Bool) -> String {
+            let n = nr ? "n" : "B"
+            if isCell {
+                return items.map { "\(n)\($0.band) قناة \($0.freq)" + ($0.pci.isEmpty ? " (خلية تلقائي)" : " خلية \($0.pci)") }.joined(separator: " + ")
+            }
+            if mode != "3" || bands.count >= (nr ? 6 : 8) { return "تلقائي" }
+            return bands.map { "\(n)\($0)" }.joined(separator: " + ")
+        }
     }
+
+    struct LockResult { let ok: Bool; let partial: Bool; let text: String }
+
+    var allLTEBands: [Int] { supportedLTEBands.isEmpty ? RouterBands.common : supportedLTEBands }
 
     @Published var lockLTE: LockSide?
     @Published var lockNR: LockSide?
@@ -995,9 +1019,11 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
             guard let d = any as? [String: Any] else { return nil }
             let items = d["items"] as? [[String: String]] ?? []
             let all = (d["all"] as? String ?? "").split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-            let bands = all.isEmpty ? items.compactMap { Int($0["band"] ?? "") } : all
-            return LockSide(mode: d["mode"] as? String ?? "", bands: bands,
-                            freq: items.first?["freq"] ?? "", pci: items.first?["pci"] ?? "")
+            let mode = d["mode"] as? String ?? ""
+            let own = items.compactMap { Int($0["band"] ?? "") }
+            return LockSide(mode: mode, bands: mode == "3" && !own.isEmpty ? own : (all.isEmpty ? own : all),
+                            items: mode == "1" || mode == "2" ? items.map { LockItem(band: $0["band"] ?? "", freq: $0["freq"] ?? "", pci: $0["pci"] ?? "") } : [],
+                            all: all)
         }
         lockLTE = parse(obj["lte"])
         lockNR = parse(obj["nr"])
@@ -1006,34 +1032,62 @@ final class RouterController: NSObject, ObservableObject, WKNavigationDelegate, 
         }
     }
 
-    private func sideXML(_ tag: String, _ s: LockSide) -> String {
+    private func sideXML(_ tag: String, _ s: LockSide, current: LockSide?) -> String {
         var x = "<\(tag)><lock_mode>\(s.mode)</lock_mode><freq_infos>"
+        var all = s.bands
         if s.mode == "3" {
             for b in s.bands { x += "<freq_info><band>\(b)</band></freq_info>" }
-        } else if s.mode != "0" {
-            x += "<freq_info><band>\(s.bands.first ?? 0)</band><freq>\(s.freq)</freq>"
-            if !s.pci.isEmpty { x += "<pci>\(s.pci)</pci>" }
-            x += "</freq_info>"
-        }
-        x += "</freq_infos><all_bands>\(s.bands.map(String.init).joined(separator: ","))</all_bands></\(tag)>"
+        } else if s.isCell {
+            for i in s.items {
+                x += "<freq_info><band>\(i.band)</band><freq>\(i.freq)</freq>"
+                if s.mode == "2" && !i.pci.isEmpty { x += "<pci>\(i.pci)</pci>" }
+                x += "</freq_info>"
+            }
+            // صفحة الراوتر تحافظ على قائمة النطاقات مع تثبيت الخلية، فنسوي مثلها
+            all = []
+            for b in s.items.compactMap({ Int($0.band) }) + (s.all.isEmpty ? (current?.all ?? []) : s.all) where !all.contains(b) { all.append(b) }
+        } else if !s.all.isEmpty { all = s.all }
+        x += "</freq_infos><all_bands>\(all.map(String.init).joined(separator: ","))</all_bands></\(tag)>"
         return x
     }
 
     /// يرسل القفل للراوتر ويقرأه مرة ثانية عشان نتأكد إنه انحفظ
-    func applyLock(lte: LockSide?, nr: LockSide?) async {
+    func applyLock(lte: LockSide?, nr: LockSide?) async { _ = await applyLockChecked(lte: lte, nr: nr) }
+
+    func applyLockChecked(lte: LockSide?, nr: LockSide?) async -> LockResult {
+        func done(_ ok: Bool, _ partial: Bool, _ text: String) -> LockResult {
+            lockStatus = text
+            return LockResult(ok: ok, partial: partial, text: text)
+        }
         lockStatus = "جاري التطبيق..."
         var body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request>"
-        if let lte { body += sideXML("lte_info", lte) }
-        if let nr { body += sideXML("nr_info", nr) }
+        if let lte { body += sideXML("lte_info", lte, current: lockLTE) }
+        if let nr { body += sideXML("nr_info", nr, current: lockNR) }
         body += "</request>"
         let r = await postRaw("/api/net/lock-freq", body: body)
-        if r == "OK" {
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            await loadLockFreq()
-            lockStatus = "✅ انحفظ في الراوتر. ممكن ينقطع النت ثواني وهو يتصل بالبرج."
-        } else {
-            lockStatus = "⚠️ الراوتر رفض (\(r.prefix(50)))."
+        guard r == "OK" else { return done(false, false, "⚠️ الراوتر رفض (\(r.prefix(50))).") }
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        await loadLockFreq()
+        if lockStatus != nil { return done(true, false, "الراوتر استلم الأمر، بس ما قدرنا نقراه بعد الحفظ عشان نتأكد.") }
+        let bad = [Self.mismatch(sent: lte, got: lockLTE, nr: false), Self.mismatch(sent: nr, got: lockNR, nr: true)].filter { !$0.isEmpty }
+        if !bad.isEmpty { return done(true, true, "⚠️ انحفظ بس مو كامل. " + bad.joined(separator: " ")) }
+        return done(true, false, "✅ انحفظ في الراوتر وتأكدنا منه. ممكن ينقطع النت ثواني وهو يتصل بالبرج.")
+    }
+
+    /// نقارن اللي أرسلناه باللي خزّنه الراوتر فعلاً
+    private static func mismatch(sent: LockSide?, got: LockSide?, nr: Bool) -> String {
+        guard let sent else { return "" }
+        let t = nr ? "5G" : "4G", n = nr ? "n" : "B"
+        guard let got, got.mode == sent.mode else { return "\(t): الراوتر ما غيّر نوع التثبيت." }
+        if !sent.isCell {
+            let miss = sent.bands.filter { !got.bands.contains($0) }
+            return miss.isEmpty || sent.bands.count >= 6 ? "" : "\(t): الراوتر ما خزّن " + miss.map { "\(n)\($0)" }.joined(separator: "، ") + "."
         }
+        let miss = sent.items.filter { i in !got.items.contains { $0.freq == i.freq && (sent.mode != "2" || $0.pci == i.pci) } }
+        if !miss.isEmpty {
+            return "\(t): الراوتر خزّن \(got.items.count) من \(sent.items.count). ما قبل: " + miss.map { "\(n)\($0.band) قناة \($0.freq)" }.joined(separator: "، ") + "."
+        }
+        return got.freq == sent.freq ? "" : "\(t): الراوتر غيّر الترتيب، والأساسي عنده قناة \(got.freq)."
     }
 
     /// يقرأ البرج الحالي من الإشارة: النطاق والتردد ورقم الخلية
@@ -1570,4 +1624,11 @@ final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
 
 extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
+}
+
+/// تردد واحد في قائمة التثبيت (PCI فاضي = تلقائي)
+struct LockItem: Codable, Hashable {
+    var band: String
+    var freq: String
+    var pci: String
 }
