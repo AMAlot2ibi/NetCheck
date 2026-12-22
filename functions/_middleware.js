@@ -76,7 +76,7 @@ export async function onRequest(context) {
   if (url.pathname === '/__logout') {
     const who = await readSession(request, env);
     if (who) context.waitUntil(logEvent(env, request, { type: 'logout', u: who.name }));
-    return new Response(null, { status: 302, headers: { Location: url.searchParams.has('idle') ? '/?idle=1' : '/', 'Cache-Control': 'no-store', 'Set-Cookie': `${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax` } });
+    return new Response(null, { status: 302, headers: { Location: '/', 'Cache-Control': 'no-store', 'Set-Cookie': `${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax` } });
   }
 
   if (url.pathname === '/__login' && request.method === 'POST') {
@@ -114,5 +114,5 @@ export async function onRequest(context) {
   }
 
   if (url.pathname.startsWith('/api/')) return new Response('unauthorized', { status: 401 });
-  return page(url.searchParams.has('idle') ? { msg: 'طلعناك لأن مرت 15 دقيقة بدون تفاعل. سجّل دخولك من جديد.' } : {});
+  return page();
 }
