@@ -14,7 +14,12 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    # أجهزة الماك عند GitHub عليها ضغط، فنطلب أكثر من نوع وناخذ اللي يجي
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +31,8 @@ jobs:
 
       - name: Select newest stable Xcode
         run: |
-          X=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
+          X=$(ls -d /Applications/Xcode_26*.app | grep -vi beta | sort -V | tail -1)
+          if [ -z "$X" ]; then X=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1); fi
           echo "Using $X"
           sudo xcode-select -s "$X"
           xcodebuild -version
@@ -80,7 +86,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NetCheck-ipa
+          name: NetCheck-ipa-${{ matrix.os }}
           path: NetCheck.ipa
 
       - name: Publish release (direct .ipa link)
@@ -96,7 +102,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: build-log
+          name: build-log-${{ matrix.os }}
           path: |
             build.log
             buildstore.log
