@@ -1,1 +1,38 @@
+name: Retry app build
 
+# أجهزة الماك عند GitHub عليها ضغط: كل 20 دقيقة نشوف آخر بناء للتطبيق،
+# وإذا انلغى لأنه ما لقى جهاز نعيده.
+# يوقف لحاله إذا نجح البناء، أو إذا فشل بخطأ في الكود، أو بعد 40 محاولة خلال 24 ساعة.
+on:
+  schedule:
+    - cron: '*/20 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Retry if no Mac runner was found
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+          REF: app-tools
+        run: |
+          set -eu
+          stop() { echo "$1"; gh workflow disable retry-build.yml -R "$R"; exit 0; }
+          RUN=$(gh api "repos/$R/actions/workflows/build.yml/runs?branch=$REF&per_page=1" --jq '.workflow_runs[0]|[.id,.status]|@tsv')
+          ID=$(echo "$RUN" | cut -f1); ST=$(echo "$RUN" | cut -f2)
+          [ "$ST" = "completed" ] || { echo "run $ID still $ST"; exit 0; }
+          JOBS=$(gh api "repos/$R/actions/runs/$ID/jobs" --jq '.jobs[]|[.conclusion,(.runner_name//"")]|@tsv')
+          echo "$JOBS"
+          echo "$JOBS" | grep -q '^success' && stop "build $ID succeeded"
+          echo "$JOBS" | awk -F'\t' '$2!=""' | grep -q . && stop "build $ID ran on a Mac and failed: needs a code fix"
+          SINCE=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          N=$(gh api "repos/$R/actions/workflows/build.yml/runs?branch=$REF&created=>$SINCE&per_page=100" --jq '.total_count')
+          [ "$N" -lt 40 ] || stop "40 attempts in 24h, giving up"
+          gh workflow run build.yml -R "$R" --ref "$REF"
+          echo "dispatched attempt $((N+1))"
