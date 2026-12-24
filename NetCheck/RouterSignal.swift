@@ -247,6 +247,10 @@ struct SignalTab: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
 
+            if let snap = router.radioSnapshot(), snap.totalMHz > 0 {
+                BandwidthTotalView(snapshot: snap)
+            }
+
             signalCard
 
             towerCard

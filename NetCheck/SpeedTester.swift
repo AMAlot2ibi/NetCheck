@@ -118,6 +118,7 @@ struct SpeedResult: Codable, Identifiable {
     let jitter: Double?
     let down: Double?
     let up: Double?
+    var radio: RadioSnapshot? = nil
 }
 
 struct SpeedServer: Sendable {
@@ -469,6 +470,11 @@ final class SpeedTester: ObservableObject {
     @Published var downloadMbps: Double?
     @Published var uploadMbps: Double?
     @Published var liveMbps: Double = 0
+    /// بداية التنزيل أو الرفع: الدائرة تمتلي مع الوقت لين تقفل
+    @Published var transferStart: Date?
+    var testSeconds: TimeInterval { duration }
+    /// نقرا منه الترددات الشغالة وقت الاختبار
+    weak var router: RouterController?
 
     private let duration: TimeInterval = 10   // ثواني لكل اختبار
     private let streams = 6                   // اتصالات متوازية
@@ -506,16 +512,26 @@ final class SpeedTester: ObservableObject {
             let server = await resolveServer()
             try Task.checkCancellation()
             serverLabel = server.label
+            // الترددات اللي شغالة وقت الاختبار (إذا الجوال متصل بالراوتر)
+            var radio: RadioSnapshot?
+            if let r = router, r.connected {
+                await r.refreshSignal()
+                await r.probeCellInfo()
+                radio = r.radioSnapshot()
+            }
+            try Task.checkCancellation()
             phase = .ping
             try await measurePing(server)
+            transferStart = nil
             phase = .download
             downloadMbps = try await measureTransfer(upload: false, server: server)
+            transferStart = nil
             phase = .upload
             uploadMbps = try await measureTransfer(upload: true, server: server)
             phase = .done
             results.insert(SpeedResult(date: Date(), server: server.label,
                                        operatorName: effectiveOperator == .any ? "" : effectiveOperator.title,
-                                       ping: pingMs, jitter: jitterMs, down: downloadMbps, up: uploadMbps), at: 0)
+                                       ping: pingMs, jitter: jitterMs, down: downloadMbps, up: uploadMbps, radio: radio), at: 0)
             if results.count > 200 { results.removeLast(results.count - 200) }
         } catch {
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
@@ -662,6 +678,7 @@ final class SpeedTester: ObservableObject {
         counter.active = true
         for _ in 0..<streams { startTask(session) }
 
+        transferStart = Date()
         let t0 = CFAbsoluteTimeGetCurrent()
         var lastBytes: Int64 = 0
         var lastT = t0

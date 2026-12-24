@@ -3,11 +3,12 @@ import UIKit
 import Network
 import Combine
 import UserNotifications
+import AVFoundation
 
 // MARK: - أدوات ذكية فوق "دمج الترددات": قائمة يدوية، ملفات تثبيت، مقارنة الأبراج، وضع الألعاب، سجل الإشارة، إنذار الانقطاع
 
 /// خلية يسمعها المودم ونقدر نثبّت عليها
-struct CellRef: Identifiable, Hashable {
+struct CellRef: Identifiable, Hashable, Codable {
     let nr: Bool
     let band: String
     let freq: String
@@ -19,7 +20,7 @@ struct CellRef: Identifiable, Hashable {
     var item: LockItem { LockItem(band: band, freq: freq, pci: pci) }
 }
 
-struct CellResult: Identifiable {
+struct CellResult: Identifiable, Codable {
     let cell: CellRef
     var error: String?
     var ping: Double?
@@ -30,6 +31,28 @@ struct CellResult: Identifiable {
     var rsrp: Double?
     var id: String { cell.id }
     var pingScore: Double { (ping ?? 9999) + 2 * (jitter ?? 0) + 5 * loss }
+}
+
+/// نتيجة مقارنة محفوظة
+struct CompareSession: Codable, Identifiable {
+    var id = UUID()
+    let date: Date
+    let results: [CellResult]
+}
+
+/// تقرير يوم كامل من سجل الإشارة (حسب ساعة الجوال)
+struct DayReport: Codable, Identifiable {
+    let day: String          // yyyy-MM-dd
+    let points: [SignalPoint]
+    var id: String { day }
+}
+
+/// اقتراح التثبيت على الأفضل بعد المقارنة أو تجربة وضع الألعاب
+struct CellOffer: Identifiable {
+    let id = UUID()
+    let game: Bool
+    let best: CellResult
+    let text: String
 }
 
 struct LockProfile: Codable, Identifiable {
@@ -169,9 +192,16 @@ final class RouterTools: ObservableObject {
     @Published var results: [CellResult] = []
     @Published var chosen: Set<String> = []
     @Published var pendingRestore = RouterTools.load("lockRestore", SavedLock.self) != nil
+    @Published var offer: CellOffer?
+    @Published var gameResults: [CellResult] = []
+    @Published var sessions: [CompareSession] = RouterTools.load("compareSessions", [CompareSession].self) ?? [] {
+        didSet { Self.save("compareSessions", sessions) }
+    }
+    private var offerOriginal: SavedLock?
+    private var gameTarget: LatencyTarget = .awsUAE
     private var task: Task<Void, Never>?
     private var gameTask: Task<Void, Never>?
-    var busy: Bool { testing || gaming }
+    var busy: Bool { testing || gaming || offer != nil }
 
     func cells(_ router: RouterController) -> [CellRef] {
         var seen = Set<String>()
@@ -337,6 +367,20 @@ final class RouterTools: ObservableObject {
                 if let r { results.append(r) }
             }
             let stopped = Task.isCancelled
+            if results.contains(where: { $0.error == nil }) {
+                sessions.insert(CompareSession(date: Date(), results: results), at: 0)
+                if sessions.count > 30 { sessions.removeLast(sessions.count - 30) }
+            }
+            // نسأل قبل ما نرجّع التثبيت: يمكن تبي تثبّت على الأفضل
+            if !stopped, let best = fastest ?? lowest {
+                offerOriginal = orig
+                offer = CellOffer(game: false, best: best,
+                                  text: "الأفضل: \(best.cell.name) (قناة \(best.cell.freq))\nتنزيل \(Self.num(best.down)) • رفع \(Self.num(best.up)) • بنق \(Self.num(best.ping)) ms")
+                step = "خلصنا المقارنة. ثبّت على الأفضل أو رجّع تثبيتك."
+                testing = false
+                updateIdle()
+                return
+            }
             step = "نرجّع تثبيتك..."
             let b = await restore(orig, router)
             step = b.ok ? (stopped ? "وقفنا، ورجّعنا تثبيتك السابق." : "خلصنا، ورجّعنا تثبيتك السابق.") : "ما قدرنا نرجّع تثبيتك (\(b.text)). جرّب زر «رجّعه»."
@@ -345,6 +389,8 @@ final class RouterTools: ObservableObject {
             updateIdle()
         }
     }
+
+    static func num(_ v: Double?) -> String { v.map { "\(Int($0.rounded()))" } ?? "—" }
 
     func stopTest() { task?.cancel(); step = step.isEmpty ? "" : "نوقف..." }
 
@@ -360,17 +406,67 @@ final class RouterTools: ObservableObject {
     var fastest: CellResult? { results.filter { $0.down != nil }.max { ($0.down ?? 0) < ($1.down ?? 0) } }
     var lowest: CellResult? { results.filter { $0.ping != nil }.min { $0.pingScore < $1.pingScore } }
 
+    /// "ثبّت على الأفضل" من سؤال نهاية التجربة
+    func acceptOffer(_ router: RouterController) async {
+        guard let o = offer, let orig = offerOriginal else { offer = nil; return }
+        offer = nil
+        offerOriginal = nil
+        testing = true
+        updateIdle()
+        let c = o.best.cell
+        let side = RouterController.LockSide(mode: "2", bands: [Int(c.band) ?? 0], items: [c.item])
+        let a = await router.applyLockChecked(lte: c.nr ? orig.lte : side, nr: c.nr ? side : orig.nr)
+        testing = false
+        if a.ok && !a.partial {
+            fillManual(router, force: true)
+            if o.game {
+                gameOriginal = orig
+                gaming = true
+                gameStep = "مثبّت على \(c.name). نراقب البنق الحين."
+                startGamePing(gameTarget)
+            } else {
+                Self.save("lockRestore", nil as SavedLock?)
+                pendingRestore = false
+                step = "ثبّتنا على \(c.name)."
+            }
+        } else {
+            let b = await restore(orig, router)
+            let t = "ما ثبّت (\(a.text)). " + (b.ok ? "رجّعنا تثبيتك السابق." : b.text)
+            if o.game { gameStep = t } else { step = t }
+            pendingRestore = !b.ok
+        }
+        updateIdle()
+    }
+
+    /// "لا، رجّع تثبيتي"
+    func declineOffer(_ router: RouterController) async {
+        guard let o = offer, let orig = offerOriginal else { offer = nil; return }
+        offer = nil
+        offerOriginal = nil
+        testing = true
+        if o.game { gameStep = "نرجّع تثبيتك..." } else { step = "نرجّع تثبيتك..." }
+        let b = await restore(orig, router)
+        let t = b.ok ? "رجّعنا تثبيتك السابق." : b.text
+        if o.game { gameStep = t } else { step = t }
+        pendingRestore = !b.ok
+        testing = false
+        updateIdle()
+    }
+
     // MARK: وضع الألعاب
 
     @Published var gameSamples: [Double?] = []
     private var gameOriginal: SavedLock?
 
+    /// يجرّب كل الخلايا الشغالة (4G و5G) بالبنق، ويعرض النتائج، وأنت تختار
     func startGame(_ router: RouterController, target: LatencyTarget) {
         guard !busy else { return }
         guard NetUtils.wifiIPv4() != nil else { gameStep = Self.wifiHint; return }
-        let list = Array(cells(router).filter { !$0.nr }
-            .sorted { ($0.serving ? 1 : 0, $0.rsrp ?? -200) > ($1.serving ? 1 : 0, $1.rsrp ?? -200) }.prefix(4))
-        guard !list.isEmpty else { gameStep = "المودم ما عطانا خلايا 4G نجرّبها."; return }
+        let list = Array(cells(router)
+            .sorted { ($0.nr ? 0 : 1, $0.serving ? 1 : 0, $0.rsrp ?? -200) > ($1.nr ? 0 : 1, $1.serving ? 1 : 0, $1.rsrp ?? -200) }.prefix(8))
+        guard !list.isEmpty else { gameStep = "المودم ما عطانا خلايا نجرّبها."; return }
+        gameTarget = target
+        gameResults = []
         testing = true
         updateIdle()
         task = Task {
@@ -378,39 +474,65 @@ final class RouterTools: ObservableObject {
                 gameStep = "ما قرينا التثبيت من الراوتر."; testing = false; updateIdle(); return
             }
             let server = await testServer()
-            var out: [CellResult] = []
             for (i, c) in list.enumerated() {
                 if Task.isCancelled { break }
                 let r = await test(c, original: orig, server: server, quick: true, router: router) { [weak self] t in
                     self?.gameStep = "\(i + 1) من \(list.count) (\(c.name)): \(t)"
                 }
-                if let r { out.append(r) }
+                if let r { gameResults.append(r) }
             }
             let stopped = Task.isCancelled
-            if !stopped, let best = out.filter({ $0.ping != nil }).min(by: { $0.pingScore < $1.pingScore }) {
-                gameStep = "نثبّت الأفضل..."
-                let side = RouterController.LockSide(mode: "2", bands: [Int(best.cell.band) ?? 0], items: [best.cell.item])
-                let a = await router.applyLockChecked(lte: side, nr: orig.nr)
-                if a.ok && !a.partial {
-                    fillManual(router, force: true)
-                    gameOriginal = orig
-                    gaming = true
-                    testing = false
-                    gameStep = "مثبّت على \(best.cell.name): بنق \(Int(best.ping ?? 0)) وتذبذب \(Int(best.jitter ?? 0)) ms وقت التجربة."
-                    startGamePing(target)
-                    return
-                }
+            if !stopped, let best = gameResults.filter({ $0.ping != nil }).min(by: { $0.pingScore < $1.pingScore }) {
+                offerOriginal = orig
+                offer = CellOffer(game: true, best: best,
+                                  text: "الأفضل: \(best.cell.name) (قناة \(best.cell.freq))\nبنق \(Self.num(best.ping)) ms • تذبذب \(Self.num(best.jitter)) ms • فقد \(Self.num(best.loss))%")
+                gameStep = "خلصنا. اختر خلية من النتائج، أو ثبّت على الأفضل."
+                testing = false
+                updateIdle()
+                return
             }
             gameStep = "نرجّع تثبيتك..."
             let b = await restore(orig, router)
-            gameStep = (stopped ? "وقفنا. " : "ما لقينا خلية نثبّت عليها. ") + (b.ok ? "رجّعنا تثبيتك السابق." : b.text)
+            gameStep = (stopped ? "وقفنا. " : "ما لقينا خلية ترد. ") + (b.ok ? "رجّعنا تثبيتك السابق." : b.text)
             pendingRestore = !b.ok
             testing = false
             updateIdle()
         }
     }
 
+    /// تختار خلية بنفسك من نتائج وضع الألعاب
+    func pickGame(_ c: CellRef, _ router: RouterController) async {
+        guard !testing else { return }
+        let orig: SavedLock
+        if let g = gameOriginal { orig = g }
+        else if let o = offerOriginal { orig = o }
+        else { orig = SavedLock(lte: router.lockLTE, nr: router.lockNR); Self.save("lockRestore", orig) }
+        offer = nil
+        offerOriginal = nil
+        testing = true
+        updateIdle()
+        gameStep = "نثبّت على \(c.name)..."
+        let side = RouterController.LockSide(mode: "2", bands: [Int(c.band) ?? 0], items: [c.item])
+        let a = await router.applyLockChecked(lte: c.nr ? orig.lte : side, nr: c.nr ? side : orig.nr)
+        testing = false
+        if a.ok && !a.partial {
+            fillManual(router, force: true)
+            gameOriginal = orig
+            gaming = true
+            gameStep = "مثبّت على \(c.name). نراقب البنق الحين."
+            startGamePing(gameTarget)
+        } else if !gaming {
+            let b = await restore(orig, router)
+            gameStep = "ما ثبّت (\(a.text)). " + (b.ok ? "رجّعنا تثبيتك السابق." : b.text)
+            pendingRestore = !b.ok
+        } else {
+            gameStep = a.text
+        }
+        updateIdle()
+    }
+
     func startGamePing(_ target: LatencyTarget) {
+        gameTarget = target
         gameTask?.cancel()
         gameSamples = []
         gameTask = Task {
@@ -447,13 +569,15 @@ final class RouterTools: ObservableObject {
     // MARK: سجل الإشارة
 
     @Published var log: [SignalPoint] = RouterTools.load("signalLog", [SignalPoint].self) ?? []
+    @Published var days: [DayReport] = RouterTools.loadDays()
+    @Published var bgSignal = UserDefaults.standard.bool(forKey: "bgSignal")
     private var bucket: [(Double?, Double?, Double?, Double?)] = []
     private var bucketMinute = 0
     private var watch: AnyCancellable?
     private var recorder: Task<Void, Never>?
     private var lastSignal = Date.distantPast
 
-    /// يبدأ التسجيل أول ما تنفتح شاشة الإشارة، ويكمل قراءة وحدة كل نص دقيقة طول ما التطبيق مفتوح
+    /// يبدأ التسجيل أول ما تنفتح شاشة الإشارة (أو مع فتح التطبيق إذا التسجيل بالخلفية شغال)
     func attach(_ router: RouterController) {
         fillManual(router)
         guard watch == nil else { return }
@@ -463,12 +587,22 @@ final class RouterTools: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 guard let self, let router else { return }
-                if UIApplication.shared.applicationState == .active, router.connected, !self.testing,
-                   Date().timeIntervalSince(self.lastSignal) > 30 { await router.refreshSignal() }
+                let canRead = UIApplication.shared.applicationState == .active || self.bgSignal
+                if canRead, router.connected, !self.testing, Date().timeIntervalSince(self.lastSignal) > 30 { await router.refreshSignal() }
+                if Int(Date().timeIntervalSince1970 / 60) != self.bucketMinute { self.flush() }
                 self.fillManual(router)
             }
         }
         if alertOn { startAlerts() }
+        if bgSignal { BackgroundKeeper.shared.start() }
+        finalizeDays()
+    }
+
+    /// تسجيل بالخلفية: صوت صامت يخلي النظام ما يوقف التطبيق. ما يستخدم إنترنت، يقرا من الراوتر على الواي فاي بس
+    func setBackground(_ on: Bool) {
+        bgSignal = on
+        UserDefaults.standard.set(on, forKey: "bgSignal")
+        if on { BackgroundKeeper.shared.start() } else { BackgroundKeeper.shared.stop() }
     }
 
     private func record(_ s: [String: String]) {
@@ -488,8 +622,51 @@ final class RouterTools: ObservableObject {
         let p = SignalPoint(m: bucketMinute, r4: mean(bucket.map { $0.0 }), s4: mean(bucket.map { $0.1 }),
                             r5: mean(bucket.map { $0.2 }), s5: mean(bucket.map { $0.3 }))
         bucket = []
-        log = log.filter { $0.m > p.m - 1440 && $0.m < p.m } + [p]
+        // نخلي يومين عشان تقرير اليوم اللي راح يطلع كامل
+        log = log.filter { $0.m > p.m - 2880 && $0.m < p.m } + [p]
         Self.save("signalLog", log)
+        finalizeDays()
+    }
+
+    static func dayKey(_ minute: Int) -> String {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = .current
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: Date(timeIntervalSince1970: Double(minute) * 60))
+    }
+
+    /// كل يوم جديد (حسب ساعة الجوال) نحفظ تقرير اليوم اللي قبله كامل، حتى لو التسجيل بدأ من نصه
+    func finalizeDays() {
+        let today = Self.dayKey(Int(Date().timeIntervalSince1970 / 60))
+        var changed = false
+        for (k, pts) in Dictionary(grouping: log, by: { Self.dayKey($0.m) }) where k < today {
+            let sorted = pts.sorted { $0.m < $1.m }
+            if let i = days.firstIndex(where: { $0.day == k }) {
+                if days[i].points.count < sorted.count { days[i] = DayReport(day: k, points: sorted); changed = true }
+            } else {
+                days.append(DayReport(day: k, points: sorted))
+                changed = true
+            }
+        }
+        guard changed else { return }
+        days.sort { $0.day > $1.day }
+        if days.count > 30 { days.removeLast(days.count - 30) }
+        Self.saveDays(days)
+    }
+
+    func deleteDay(_ d: DayReport) { days.removeAll { $0.day == d.day }; Self.saveDays(days) }
+
+    private static var daysURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("signal-days.json")
+    }
+    private static func loadDays() -> [DayReport] {
+        guard let d = try? Data(contentsOf: daysURL) else { return [] }
+        return (try? JSONDecoder().decode([DayReport].self, from: d)) ?? []
+    }
+    private static func saveDays(_ days: [DayReport]) {
+        if let d = try? JSONEncoder().encode(days) { try? d.write(to: daysURL, options: .atomic) }
     }
 
     func clearLog() { log = []; bucket = []; Self.save("signalLog", nil as [SignalPoint]?) }
@@ -735,6 +912,7 @@ struct ToolsTab: View {
                     Button("خلّه على الحالي") { tools.dropSaved() }.buttonStyle(SecondaryGlassButtonStyle())
                 }
             }
+            if let o = tools.offer { OfferCard(offer: o) }
             ProfilesCard()
             GameModeCard()
             CompareCard()
@@ -789,17 +967,56 @@ struct ProfilesCard: View {
     }
 }
 
+/// سؤال نهاية التجربة: تثبّت على الأفضل ولا ترجّع تثبيتك؟
+struct OfferCard: View {
+    @EnvironmentObject var router: RouterController
+    @ObservedObject private var tools = RouterTools.shared
+    let offer: CellOffer
+    @State private var working = false
+
+    var body: some View {
+        GlassCard(title: offer.game ? "خلصت تجربة وضع الألعاب" : "خلصت المقارنة", icon: "checkmark.seal", highlighted: true) {
+            Text(offer.text).font(.pulse(size: 14)).foregroundColor(Theme.text)
+            Text("تبغى تثبّت عليه؟").font(.pulse(size: 15, weight: .semibold)).foregroundColor(Theme.text)
+            Button(offer.game ? "ثبّت عليه وشغّل وضع الألعاب" : "ثبّت على الأفضل") {
+                working = true
+                Task { await tools.acceptOffer(router); working = false }
+            }
+            .buttonStyle(PrimaryGlassButtonStyle()).disabled(working)
+            Button("لا، رجّع تثبيتي السابق") {
+                working = true
+                Task { await tools.declineOffer(router); working = false }
+            }
+            .buttonStyle(SecondaryGlassButtonStyle()).disabled(working)
+        }
+    }
+}
+
 struct GameModeCard: View {
     @EnvironmentObject var router: RouterController
     @ObservedObject private var tools = RouterTools.shared
     @AppStorage("gameModeTarget") private var targetRaw = LatencyTarget.awsUAE.rawValue
     @State private var confirm = false
+    @State private var pickCell: CellRef?
     private var target: LatencyTarget { LatencyTarget(rawValue: targetRaw) ?? .awsUAE }
 
+    private struct CellGroup: Identifiable { let id: String; let nr: Bool; let band: String; let freq: String; let rows: [CellResult] }
+
+    private var groups: [CellGroup] {
+        Dictionary(grouping: tools.gameResults) { "\($0.cell.nr)-\($0.cell.freq)" }
+            .map { CellGroup(id: $0.key, nr: $0.value[0].cell.nr, band: $0.value[0].cell.band, freq: $0.value[0].cell.freq,
+                         rows: $0.value.sorted { $0.pingScore < $1.pingScore }) }
+            .sorted { ($0.nr ? 1 : 0, $0.band) < ($1.nr ? 1 : 0, $1.band) }
+    }
+
+    private var ok: [CellResult] { tools.gameResults.filter { $0.ping != nil } }
+    private var stablest: String? { ok.min { ($0.jitter ?? 99) + 5 * $0.loss < ($1.jitter ?? 99) + 5 * $1.loss }?.id }
+    private var lowestPing: String? { ok.min { ($0.ping ?? 9999) < ($1.ping ?? 9999) }?.id }
+
     var body: some View {
-        let ok = tools.gameSamples.compactMap { $0 }
+        let live = tools.gameSamples.compactMap { $0 }
         GlassCard(title: "وضع الألعاب", icon: "gamecontroller", highlighted: tools.gaming) {
-            Text("يجرّب خلايا 4G القريبة بالبنق بس، يثبّت الأقل والأثبت، ويراقب البنق. الإيقاف يرجّع تثبيتك السابق.")
+            Text("يجرّب كل الخلايا الشغالة (4G و5G) بالبنق بس، ويعرض النتائج تحت كل تردد. أنت تختار وتثبّت، والإيقاف يرجّع تثبيتك السابق.")
                 .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
             Picker("", selection: $targetRaw) { ForEach(LatencyTarget.allCases) { Text($0.title).tag($0.rawValue) } }
                 .pickerStyle(.menu).tint(Theme.text)
@@ -807,24 +1024,73 @@ struct GameModeCard: View {
             if tools.gaming {
                 HStack(spacing: 8) {
                     MetricTile(title: "البنق", value: (tools.gameSamples.last ?? nil).map { "\(Int($0))" }, unit: "ms", icon: "bolt", tint: Theme.accent)
-                    MetricTile(title: "التذبذب", value: ok.jitterValue.map { "\(Int($0))" }, unit: "ms", icon: "waveform", tint: Theme.accent)
+                    MetricTile(title: "التذبذب", value: live.jitterValue.map { "\(Int($0))" }, unit: "ms", icon: "waveform", tint: Theme.accent)
                 }
-                MetricTile(title: "الفقد", value: tools.gameSamples.isEmpty ? nil : String(format: "%.1f", Double(tools.gameSamples.count - ok.count) / Double(tools.gameSamples.count) * 100),
+                MetricTile(title: "الفقد", value: tools.gameSamples.isEmpty ? nil : String(format: "%.1f", Double(tools.gameSamples.count - live.count) / Double(tools.gameSamples.count) * 100),
                            unit: "%", icon: "xmark.circle", tint: Theme.accent)
-                if ok.count > 1 { Sparkline(values: ok).frame(height: 60).environment(\.layoutDirection, .leftToRight) }
+                if live.count > 1 { Sparkline(values: live).frame(height: 60).environment(\.layoutDirection, .leftToRight) }
             }
-            if !tools.gameStep.isEmpty { Text(tools.gameStep).font(.pulse(size: 13)).foregroundColor(Theme.text) }
+            if !tools.gameStep.isEmpty {
+                HStack(spacing: 8) {
+                    if tools.testing { ProgressView().tint(Theme.text) }
+                    Text(tools.gameStep).font(.pulse(size: 13)).foregroundColor(Theme.text)
+                }
+            }
             if tools.gaming {
                 Button("أوقف وضع الألعاب") { tools.stopGame(router) }.buttonStyle(PrimaryGlassButtonStyle())
+            } else if tools.testing && tools.offer == nil {
+                Button("وقّف التجربة") { tools.stopTest() }.buttonStyle(SecondaryGlassButtonStyle())
             } else {
-                Button("شغّل وضع الألعاب") { confirm = true }.buttonStyle(PrimaryGlassButtonStyle()).disabled(tools.testing)
-                if tools.testing { Button("وقّف التجربة") { tools.stopTest() }.buttonStyle(SecondaryGlassButtonStyle()) }
+                Button(tools.gameResults.isEmpty ? "شغّل وضع الألعاب" : "جرّب الخلايا من جديد") { confirm = true }
+                    .buttonStyle(PrimaryGlassButtonStyle()).disabled(tools.busy)
+            }
+            ForEach(groups) { g in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Pill(text: g.nr ? "5G" : "4G", fg: g.nr ? Theme.purple : Theme.accent, bg: (g.nr ? Theme.purple : Theme.accent).opacity(0.18))
+                        Text((g.nr ? "N" : "B") + g.band).font(.pulse(size: 16, weight: .bold)).foregroundColor(Theme.text)
+                        Text("قناة \(g.freq)").font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
+                        Spacer(minLength: 0)
+                    }
+                    ForEach(g.rows) { r in row(r) }
+                }
+                .padding(12)
+                .glass(cornerRadius: 14)
             }
         }
-        .confirmationDialog("نجرّب لين 4 خلايا ونثبّت الأفضل؟", isPresented: $confirm, titleVisibility: .visible) {
+        .confirmationDialog("نجرّب كل الخلايا الشغالة (لين 8)؟", isPresented: $confirm, titleVisibility: .visible) {
             Button("ابدأ") { tools.startGame(router, target: target) }
             Button("إلغاء", role: .cancel) {}
-        } message: { Text("لا تشغّله وإنت داخل مباراة: النت يقطع لين يخلص (من دقيقة إلى 4 دقايق). خلّ التطبيق مفتوح.") }
+        } message: { Text("لا تشغّله وإنت داخل مباراة: النت يقطع لين يخلص (تقريباً دقيقة لكل خلية). خلّ التطبيق مفتوح.") }
+        .confirmationDialog("تثبّت على \(pickCell?.name ?? "")؟", isPresented: Binding(get: { pickCell != nil }, set: { if !$0 { pickCell = nil } }), titleVisibility: .visible) {
+            Button("ثبّت وراقب البنق") { if let c = pickCell { Task { await tools.pickGame(c, router) } } }
+            Button("إلغاء", role: .cancel) {}
+        }
+    }
+
+    private func row(_ r: CellResult) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text("PCI \(r.cell.pci)").font(.pulse(size: 14, weight: .semibold)).foregroundColor(Theme.text)
+                    if r.id == stablest { Pill(text: "الأثبت", fg: Theme.green, bg: Theme.green.opacity(0.18)) }
+                    if r.id == lowestPing { Pill(text: "أقل بنق", fg: Theme.accent, bg: Theme.accent.opacity(0.18)) }
+                }
+                if let e = r.error {
+                    Text(e).font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
+                } else {
+                    Text("\(RouterTools.num(r.ping))ms • تذبذب \(RouterTools.num(r.jitter)) • فقد \(RouterTools.num(r.loss))%")
+                        .font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
+                }
+            }
+            Spacer(minLength: 0)
+            if r.error == nil {
+                Button("ثبّت") { pickCell = r.cell }
+                    .buttonStyle(SecondaryGlassButtonStyle())
+                    .disabled(tools.testing)
+            }
+        }
+        .frame(minHeight: 44)
     }
 }
 
@@ -834,11 +1100,27 @@ struct CompareCard: View {
     @State private var list: [CellRef] = []
     @State private var confirm = false
     @State private var pickCell: CellRef?
+    @State private var showSaved = false
+
+    private var sortedResults: [CellResult] {
+        tools.testing ? tools.results : tools.results.sorted { ($0.down ?? -1) > ($1.down ?? -1) }
+    }
 
     var body: some View {
         GlassCard(title: "مقارنة الأبراج", icon: "chart.bar") {
-            Text("يثبّت على كل خلية تختارها، يقيس سرعتها وبنقها، ثم يرجّع تثبيتك. كل خلية حوالي دقيقة والنت يقطع بينها، والقياس يستهلك من باقتك (على 5G ممكن مئات الميقابايت للخلية).")
+            Text("يثبّت على كل خلية تختارها، يقيس سرعتها وبنقها. بالنهاية يسألك تثبّت على الأسرع ولا يرجّع تثبيتك. كل خلية حوالي دقيقة والنت يقطع بينها، والقياس يستهلك من باقتك (على 5G ممكن مئات الميقابايت للخلية).")
                 .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
+            Button { showSaved = true } label: {
+                HStack {
+                    Image(systemName: "clock.arrow.circlepath")
+                    Text("النتائج المحفوظة (\(tools.sessions.count))")
+                    Spacer()
+                    Image(systemName: "chevron.left").font(.pulse(size: 13))
+                }
+                .font(.pulse(size: 15, weight: .medium)).foregroundColor(Theme.text)
+                .padding(.horizontal, 14).frame(minHeight: 46).glass(cornerRadius: 14)
+            }
+            .buttonStyle(.plain)
             if list.isEmpty { Text("ننتظر قراءة الخلايا من المودم...").font(.pulse(size: 13)).foregroundColor(Theme.secondaryText) }
             ForEach(list) { c in
                 let on = tools.chosen.contains(c.id)
@@ -864,16 +1146,19 @@ struct CompareCard: View {
                     Text(tools.step).font(.pulse(size: 13)).foregroundColor(Theme.text)
                 }
             }
-            if tools.testing {
+            if tools.testing && tools.offer == nil {
                 Button("وقّف وارجع لتثبيتي") { tools.stopTest() }.buttonStyle(SecondaryGlassButtonStyle())
             } else {
                 Button("ابدأ المقارنة") { confirm = true }.buttonStyle(PrimaryGlassButtonStyle())
                     .disabled(tools.busy || !list.contains { tools.chosen.contains($0.id) })
             }
-            ForEach(tools.results) { r in resultRow(r) }
+            ForEach(sortedResults) { r in CompareResultRow(result: r, fastest: !tools.testing && tools.fastest?.id == r.id,
+                                                          lowest: !tools.testing && tools.lowest?.id == r.id,
+                                                          pick: tools.busy ? nil : { pickCell = r.cell }) }
         }
         .onAppear(perform: refresh)
         .onReceive(router.$cellExtra) { _ in refresh() }
+        .sheet(isPresented: $showSaved) { CompareHistoryView() }
         .confirmationDialog("نبدأ المقارنة؟", isPresented: $confirm, titleVisibility: .visible) {
             Button("ابدأ") { tools.compare(list.filter { tools.chosen.contains($0.id) }, router) }
             Button("إلغاء", role: .cancel) {}
@@ -891,24 +1176,34 @@ struct CompareCard: View {
         if list.isEmpty && tools.chosen.isEmpty { tools.chosen = Set(c.prefix(4).map(\.id)) }
         list = c
     }
+}
 
-    private func value(_ v: Double?, _ unit: String) -> String { v.map { "\(Int($0.rounded())) \(unit)" } ?? "—" }
+struct CompareResultRow: View {
+    let result: CellResult
+    var fastest = false
+    var lowest = false
+    var pick: (() -> Void)?
 
-    private func resultRow(_ r: CellResult) -> some View {
+    private func v(_ x: Double?) -> String { RouterTools.num(x) }
+
+    var body: some View {
+        let r = result
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
+                Pill(text: r.cell.nr ? "5G" : "4G", fg: r.cell.nr ? Theme.purple : Theme.accent, bg: (r.cell.nr ? Theme.purple : Theme.accent).opacity(0.18))
                 Text(r.cell.name).font(.pulse(size: 15, weight: .semibold)).foregroundColor(Theme.text).environment(\.layoutDirection, .leftToRight)
                 Spacer(minLength: 0)
-                if !tools.testing && tools.fastest?.id == r.id { Pill(text: "الأسرع", fg: Theme.green, bg: Theme.green.opacity(0.18)) }
-                if !tools.testing && tools.lowest?.id == r.id { Pill(text: "أقل بنق", fg: Theme.accent, bg: Theme.accent.opacity(0.18)) }
+                if fastest { Pill(text: "الأسرع", fg: Theme.green, bg: Theme.green.opacity(0.18)) }
+                if lowest { Pill(text: "أقل بنق", fg: Theme.accent, bg: Theme.accent.opacity(0.18)) }
             }
+            Text("قناة \(r.cell.freq)").font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
             if let e = r.error {
                 Text(e).font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
             } else {
-                InfoRow(label: "تنزيل / رفع", value: "\(value(r.down, "")) / \(value(r.up, "Mbps"))")
-                InfoRow(label: "بنق / تذبذب", value: "\(value(r.ping, "")) / \(value(r.jitter, "ms"))")
-                InfoRow(label: "RSRP", value: value(r.rsrp, "dBm"))
-                if !tools.busy { Button("ثبّت عليها") { pickCell = r.cell }.buttonStyle(SecondaryGlassButtonStyle()) }
+                InfoRow(label: "تنزيل / رفع", value: "\(v(r.down)) / \(v(r.up)) Mbps")
+                InfoRow(label: "بنق / تذبذب", value: "\(v(r.ping)) / \(v(r.jitter)) ms")
+                InfoRow(label: "RSRP", value: "\(v(r.rsrp)) dBm")
+                if let pick { Button("ثبّت عليها", action: pick).buttonStyle(SecondaryGlassButtonStyle()) }
             }
         }
         .padding(12)
@@ -916,12 +1211,71 @@ struct CompareCard: View {
     }
 }
 
+struct CompareHistoryView: View {
+    @ObservedObject private var tools = RouterTools.shared
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var confirmClear = false
+
+    private static let df: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ar")
+        f.dateStyle = .medium
+        f.timeStyle = .short
+        return f
+    }()
+
+    var body: some View {
+        ZStack {
+            GlassBackground()
+            ScreenScroll {
+                ScreenHeader(title: "نتائج المقارنة", subtitle: "\(tools.sessions.count) مقارنة محفوظة") {
+                    Button("تم") { presentationMode.wrappedValue.dismiss() }.buttonStyle(SecondaryGlassButtonStyle())
+                }
+                if tools.sessions.isEmpty {
+                    Text("ما فيه مقارنات محفوظة للحين. كل مقارنة تخلص تنحفظ هنا.").font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
+                }
+                ForEach(tools.sessions) { s in
+                    let sorted = s.results.sorted { ($0.down ?? -1) > ($1.down ?? -1) }
+                    let best = sorted.first { $0.down != nil }
+                    GlassCard {
+                        HStack {
+                            Text(Self.df.string(from: s.date)).font(.pulse(size: 14, weight: .semibold)).foregroundColor(Theme.text)
+                            Spacer()
+                            Button { tools.sessions.removeAll { $0.id == s.id } } label: { Image(systemName: "trash").foregroundColor(Theme.bad) }
+                                .buttonStyle(.plain).accessibilityLabel("احذف المقارنة")
+                        }
+                        ForEach(sorted) { r in CompareResultRow(result: r, fastest: r.id == best?.id) }
+                    }
+                }
+                if !tools.sessions.isEmpty {
+                    Button("امسح كل المقارنات") { confirmClear = true }.buttonStyle(SecondaryGlassButtonStyle())
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .environment(\.layoutDirection, .rightToLeft)
+        .confirmationDialog("تمسح كل المقارنات؟", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("امسح", role: .destructive) { tools.sessions = [] }
+            Button("إلغاء", role: .cancel) {}
+        }
+    }
+}
+
 // MARK: سجل الإشارة
 
-struct SignalLogCard: View {
-    @ObservedObject private var tools = RouterTools.shared
-    @State private var sinr = false
-    @State private var confirmClear = false
+private let signalClockFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_GB")
+    f.dateFormat = "HH:mm"
+    return f
+}()
+
+func signalClock(_ minute: Int) -> String { signalClockFormatter.string(from: Date(timeIntervalSince1970: Double(minute) * 60)) }
+
+/// رسم + ملخص + جدول بالساعة لمجموعة قراءات (آخر 24 ساعة أو يوم محفوظ)
+struct SignalChartBlock: View {
+    let points: [SignalPoint]
+    let sinr: Bool
     private let c4 = Color(hex: 0xB98534), c5 = Color(hex: 0x8F78D8)
 
     private struct Hour: Identifiable { let id: Int; let a: Double?; let b: Double?; let n: Int }
@@ -929,31 +1283,17 @@ struct SignalLogCard: View {
     private func v4(_ p: SignalPoint) -> Double? { sinr ? p.s4 : p.r4 }
     private func v5(_ p: SignalPoint) -> Double? { sinr ? p.s5 : p.r5 }
 
-    private func clock(_ minute: Int) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_GB")
-        f.dateFormat = "HH:mm"
-        return f.string(from: Date(timeIntervalSince1970: Double(minute) * 60))
-    }
-
     private var hours: [Hour] {
         func mean(_ x: [Double]) -> Double? { x.isEmpty ? nil : x.reduce(0, +) / Double(x.count) }
-        return Dictionary(grouping: tools.log) { $0.m / 60 }.sorted { $0.key < $1.key }
+        return Dictionary(grouping: points) { $0.m / 60 }.sorted { $0.key < $1.key }
             .map { Hour(id: $0.key, a: mean($0.value.compactMap(v4)), b: mean($0.value.compactMap(v5)), n: $0.value.count) }
     }
 
     var body: some View {
         let unit = sinr ? "dB" : "dBm"
-        GlassCard(title: "سجل الإشارة", icon: "chart.xyaxis.line") {
-            Text("قراءة كل دقيقة لآخر 24 ساعة. تتسجل طول ما التطبيق مفتوح قدامك ومتصل بالراوتر.")
-                .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
-            Picker("", selection: $sinr) {
-                Text("القوة RSRP").tag(false)
-                Text("النقاوة SINR").tag(true)
-            }
-            .pickerStyle(.segmented)
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) { key("4G", c4); key("5G", c5) }
-            if tools.log.count < 2 {
+            if points.count < 2 {
                 Text("يبدأ الرسم بعد دقيقتين من التسجيل.").font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
                     .frame(maxWidth: .infinity, minHeight: 90)
             } else {
@@ -961,13 +1301,13 @@ struct SignalLogCard: View {
                 let h = hours
                 let full = h.filter { $0.n >= 20 && $0.a != nil }.sorted { ($0.a ?? 0) < ($1.a ?? 0) }
                 if full.count >= 2, let w = full.first, let b = full.last {
-                    Text("أضعف ساعة لـ 4G: \(clock(w.id * 60)) (\(Int(w.a ?? 0)) \(unit))، وأفضلها \(clock(b.id * 60)) (\(Int(b.a ?? 0)) \(unit)).")
+                    Text("أضعف ساعة لـ 4G: \(signalClock(w.id * 60)) (\(Int(w.a ?? 0)) \(unit))، وأفضلها \(signalClock(b.id * 60)) (\(Int(b.a ?? 0)) \(unit)).")
                         .font(.pulse(size: 13)).foregroundColor(Theme.text)
                 }
                 DisclosureGroup("جدول بالساعة") {
                     ForEach(h) { x in
                         HStack {
-                            Text(clock(x.id * 60)).frame(maxWidth: .infinity, alignment: .leading)
+                            Text(signalClock(x.id * 60)).frame(maxWidth: .infinity, alignment: .leading)
                             Text("4G " + (x.a.map { "\(Int($0))" } ?? "—")).frame(maxWidth: .infinity)
                             Text("5G " + (x.b.map { "\(Int($0))" } ?? "—")).frame(maxWidth: .infinity, alignment: .trailing)
                         }
@@ -976,12 +1316,7 @@ struct SignalLogCard: View {
                     }
                 }
                 .font(.pulse(size: 14)).foregroundColor(Theme.text).accentColor(Theme.accent)
-                Button("امسح السجل") { confirmClear = true }.buttonStyle(SecondaryGlassButtonStyle())
             }
-        }
-        .confirmationDialog("تمسح سجل الإشارة؟", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("امسح", role: .destructive) { tools.clearLog() }
-            Button("إلغاء", role: .cancel) {}
         }
     }
 
@@ -993,10 +1328,10 @@ struct SignalLogCard: View {
     }
 
     private var chart: some View {
-        let log = tools.log
+        let log = points
         let vals = log.compactMap(v4) + log.compactMap(v5)
         let lo = (((vals.min() ?? -110) - 2) / 10).rounded(.down) * 10
-        let hi = (((vals.max() ?? -70) + 2) / 10).rounded(.up) * 10
+        let hi = max((((vals.max() ?? -70) + 2) / 10).rounded(.up) * 10, lo + 10)
         let x0 = log.first?.m ?? 0, x1 = max(log.last?.m ?? 1, x0 + 1)
         let step: Double = hi - lo > 40 ? 20 : 10
         return VStack(spacing: 4) {
@@ -1029,12 +1364,169 @@ struct SignalLogCard: View {
                 line(v5, c5)
             }
             .frame(height: 180)
-            HStack { Text(clock(x0)); Spacer(); Text(clock((x0 + x1) / 2)); Spacer(); Text(clock(x1)) }
+            HStack { Text(signalClock(x0)); Spacer(); Text(signalClock((x0 + x1) / 2)); Spacer(); Text(signalClock(x1)) }
                 .font(.pulse(size: 11)).foregroundColor(Theme.secondaryText).padding(.leading, 38)
         }
         .environment(\.layoutDirection, .leftToRight)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("رسم \(sinr ? "SINR" : "RSRP") من \(clock(x0)) إلى \(clock(x1))، والأرقام في جدول بالساعة")
+        .accessibilityLabel("رسم \(sinr ? "SINR" : "RSRP") من \(signalClock(x0)) إلى \(signalClock(x1))، والأرقام في جدول بالساعة")
+    }
+}
+
+struct SignalLogCard: View {
+    @ObservedObject private var tools = RouterTools.shared
+    @State private var sinr = false
+    @State private var confirmClear = false
+    @State private var openDay: DayReport?
+
+    private static let dayTitle: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ar")
+        f.dateFormat = "EEEE d/M"
+        return f
+    }()
+
+    static func title(_ d: DayReport) -> String {
+        let p = DateFormatter()
+        p.locale = Locale(identifier: "en_US_POSIX")
+        p.dateFormat = "yyyy-MM-dd"
+        return p.date(from: d.day).map { dayTitle.string(from: $0) } ?? d.day
+    }
+
+    var body: some View {
+        let now = Int(Date().timeIntervalSince1970 / 60)
+        let recent = tools.log.filter { $0.m > now - 1440 }
+        GlassCard(title: "سجل الإشارة", icon: "chart.xyaxis.line") {
+            Text("قراءة كل دقيقة. الرسم لآخر 24 ساعة، وكل يوم جديد (حسب ساعة جوالك) ينحفظ تقرير اليوم اللي قبله كامل.")
+                .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
+            #if !STORE
+            Toggle(isOn: Binding(get: { tools.bgSignal }, set: { tools.setBackground($0) })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("سجّل بالخلفية").font(.pulse(size: 15)).foregroundColor(Theme.text)
+                    Text("بدون إنترنت: يقرا من الراوتر على الواي فاي بس. يسحب بطارية زيادة.").font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
+                }
+            }
+            .tint(Theme.accent)
+            #endif
+            Picker("", selection: $sinr) {
+                Text("القوة RSRP").tag(false)
+                Text("النقاوة SINR").tag(true)
+            }
+            .pickerStyle(.segmented)
+            SignalChartBlock(points: recent, sinr: sinr)
+            if !tools.days.isEmpty {
+                Text("تقارير الأيام").font(.pulse(size: 14, weight: .semibold)).foregroundColor(Theme.text)
+                ForEach(tools.days) { d in
+                    Button { openDay = d } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(Self.title(d)).font(.pulse(size: 15, weight: .medium)).foregroundColor(Theme.text)
+                                Text(Self.coverage(d)).font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.left").foregroundColor(Theme.secondaryText)
+                        }
+                        .padding(.horizontal, 12).frame(minHeight: 50).glass(cornerRadius: 14)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            if !tools.log.isEmpty {
+                Button("امسح سجل اليوم") { confirmClear = true }.buttonStyle(SecondaryGlassButtonStyle())
+            }
+        }
+        .sheet(item: $openDay) { d in DayReportView(report: d) }
+        .confirmationDialog("تمسح سجل الإشارة الحالي؟ تقارير الأيام المحفوظة تبقى.", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("امسح", role: .destructive) { tools.clearLog() }
+            Button("إلغاء", role: .cancel) {}
+        }
+    }
+
+    static func coverage(_ d: DayReport) -> String {
+        guard let a = d.points.first?.m, let b = d.points.last?.m else { return "" }
+        let mins = d.points.count
+        let full = mins >= 1380
+        return (full ? "اليوم كامل" : "من \(signalClock(a)) إلى \(signalClock(b))") + " • \(mins) قراءة"
+    }
+}
+
+struct DayReportView: View {
+    let report: DayReport
+    @ObservedObject private var tools = RouterTools.shared
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var sinr = false
+
+    var body: some View {
+        ZStack {
+            GlassBackground()
+            ScreenScroll {
+                ScreenHeader(title: SignalLogCard.title(report), subtitle: SignalLogCard.coverage(report)) {
+                    Button("تم") { presentationMode.wrappedValue.dismiss() }.buttonStyle(SecondaryGlassButtonStyle())
+                }
+                GlassCard {
+                    Picker("", selection: $sinr) {
+                        Text("القوة RSRP").tag(false)
+                        Text("النقاوة SINR").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    SignalChartBlock(points: report.points, sinr: sinr)
+                }
+                Button("احذف هالتقرير") { tools.deleteDay(report); presentationMode.wrappedValue.dismiss() }
+                    .buttonStyle(SecondaryGlassButtonStyle())
+            }
+        }
+        .preferredColorScheme(.dark)
+        .environment(\.layoutDirection, .rightToLeft)
+    }
+}
+
+/// يخلي التطبيق شغال بالخلفية بصوت صامت (نسختك الخاصة بس)
+final class BackgroundKeeper {
+    static let shared = BackgroundKeeper()
+    private var player: AVAudioPlayer?
+    private var running = false
+    private var observer: NSObjectProtocol?
+
+    func start() {
+        #if !STORE
+        running = true
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? session.setActive(true)
+        if player == nil {
+            player = try? AVAudioPlayer(data: Self.silence())
+            player?.numberOfLoops = -1
+            player?.volume = 0
+        }
+        player?.play()
+        if observer == nil {
+            observer = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
+                guard let self, self.running,
+                      let raw = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
+                try? AVAudioSession.sharedInstance().setActive(true)
+                self.player?.play()
+            }
+        }
+        #endif
+    }
+
+    func stop() {
+        running = false
+        player?.stop()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    /// ثانية صمت WAV (8kHz، 16 بت، قناة وحدة)
+    private static func silence() -> Data {
+        let rate: UInt32 = 8000, samples = 8000
+        var d = Data()
+        func u32(_ v: UInt32) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 4)) }
+        func u16(_ v: UInt16) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 2)) }
+        d.append("RIFF".data(using: .ascii)!); u32(UInt32(36 + samples * 2)); d.append("WAVE".data(using: .ascii)!)
+        d.append("fmt ".data(using: .ascii)!); u32(16); u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16)
+        d.append("data".data(using: .ascii)!); u32(UInt32(samples * 2)); d.append(Data(count: samples * 2))
+        return d
     }
 }
 
@@ -1052,7 +1544,7 @@ struct AlertsCard: View {
                 Text("شغّل الإنذار").font(.pulse(size: 15)).foregroundColor(Theme.text)
             }
             .tint(Theme.accent)
-            Stepper(value: $limit, in: 40...500, step: 20) {
+            Stepper(value: $limit, in: 5...500, step: 5) {
                 Text("نبهني إذا البنق فوق \(limit) ms").font(.pulse(size: 15)).foregroundColor(Theme.text)
             }
             if !tools.alertMessage.isEmpty { Text(tools.alertMessage).font(.pulse(size: 13)).foregroundColor(Theme.text) }

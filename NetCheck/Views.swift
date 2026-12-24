@@ -297,6 +297,7 @@ struct SpeedView: View {
             }
         }
         .onAppear {
+            tester.router = router
             tester.premium = store.premium
             if tester.operatorChoice != .auto { tester.operatorChoice = .auto }
         }
@@ -366,7 +367,17 @@ struct SpeedView: View {
             VStack(spacing: 22) {
                 PulseHero(value: live,
                           label: tester.phase == .upload ? "ميقابت/ث رفع" : (tester.isRunning && tester.phase != .download ? tester.phaseTitle : "ميقابت/ث تنزيل"),
-                          running: tester.isRunning, date: ctx.date)
+                          running: tester.isRunning, date: ctx.date,
+                          progress: { () -> Double? in
+                              switch tester.phase {
+                              case .download, .upload:
+                                  return tester.transferStart.map { min(1, max(0, ctx.date.timeIntervalSince($0) / tester.testSeconds)) } ?? 0
+                              case .finding, .ping: return 0
+                              case .done: return 1
+                              default: return nil
+                              }
+                          }(),
+                          tint: tester.phase == .upload ? Theme.purple : Theme.accent)
                 HStack(spacing: 0) {
                     pulseStat(tester.phase == .upload ? fmtSpeed(live) : fmtSpeed(tester.uploadMbps), "رفع", accent: tester.phase == .upload)
                     Rectangle().fill(Theme.line).frame(width: 1, height: 36)
@@ -1431,6 +1442,7 @@ struct SpeedResultsView: View {
     @EnvironmentObject var tester: SpeedTester
     @Environment(\.presentationMode) private var presentationMode
     @State private var confirmClear = false
+    @State private var detail: SpeedResult?
 
     private static let df: DateFormatter = {
         let f = DateFormatter()
@@ -1460,6 +1472,15 @@ struct SpeedResultsView: View {
                         }
                         Text(([r.operatorName, r.server].filter { !$0.isEmpty }).joined(separator: " • "))
                             .font(.pulse(size: 12)).foregroundColor(Theme.secondaryText).lineLimit(1)
+                        if let radio = r.radio {
+                            HStack(spacing: 6) {
+                                Text(radio.summary).font(.pulse(size: 13, weight: .semibold)).foregroundColor(Theme.accent)
+                                    .environment(\.layoutDirection, .leftToRight)
+                                if radio.totalMHz > 0 { Text("• \(mhzNumber(radio.totalMHz)) MHz").font(.pulse(size: 12)).foregroundColor(Theme.secondaryText) }
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.left").font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
+                            }
+                        }
                         HStack(spacing: 8) {
                             stat("arrow.down", r.down.map { String(format: "%.1f", $0) }, "Mbps", Theme.cyan)
                             stat("arrow.up", r.up.map { String(format: "%.1f", $0) }, "Mbps", Theme.purple)
@@ -1469,6 +1490,8 @@ struct SpeedResultsView: View {
                     }
                     .padding(14)
                     .glass(cornerRadius: 18)
+                    .contentShape(Rectangle())
+                    .onTapGesture { detail = r }
                 }
                 if !tester.results.isEmpty {
                     Button("امسح كل النتائج") { confirmClear = true }
@@ -1478,6 +1501,7 @@ struct SpeedResultsView: View {
         }
         .preferredColorScheme(.dark)
         .environment(\.layoutDirection, .rightToLeft)
+        .sheet(item: $detail) { r in SpeedResultDetailView(result: r) }
         .confirmationDialog("تمسح كل النتائج؟", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("امسح", role: .destructive) { tester.results = [] }
             Button("إلغاء", role: .cancel) {}
@@ -1708,9 +1732,13 @@ struct PulseHero: View {
     let label: String
     let running: Bool
     let date: Date
+    /// تقدّم الاختبار (0 إلى 1): الدائرة تمشي لين تقفل
+    var progress: Double? = nil
+    var tint: Color = Theme.accent
 
     /// المقياس يكبر تلقائي: 500 ثم 1000 ثم 2000
     private var fraction: Double {
+        if let progress { return min(1, max(0, progress)) }
         let v = value ?? 0
         let top = v <= 500 ? 500.0 : (v <= 1000 ? 1000 : 2000)
         return min(1, max(0, v / top))
@@ -1739,15 +1767,15 @@ struct PulseHero: View {
             // قوس التقدم على الحلقة الخارجية + النقطة اللي تدور معه
             Circle()
                 .trim(from: 0, to: fraction)
-                .stroke(Theme.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .stroke(tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             GeometryReader { g in
                 let r = min(g.size.width, g.size.height) / 2
                 let a = (fraction * 360 - 90) * .pi / 180
                 Circle()
-                    .fill(Theme.accent)
+                    .fill(tint)
                     .frame(width: 10, height: 10)
-                    .shadow(color: Theme.accent.opacity(0.8), radius: running ? 8 : 0)
+                    .shadow(color: tint.opacity(0.8), radius: running ? 8 : 0)
                     .position(x: g.size.width / 2 + r * cos(a), y: g.size.height / 2 + r * sin(a))
             }
             .environment(\.layoutDirection, .leftToRight)

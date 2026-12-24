@@ -20,6 +20,10 @@ struct NetCheckApp: App {
                 .environmentObject(mtu)
                 .environmentObject(dns)
                 .environmentObject(store)
+                .onAppear {
+                    // التسجيل بالخلفية يبدأ مع فتح التطبيق، ما ينتظر شاشة الإشارة
+                    if UserDefaults.standard.bool(forKey: "bgSignal") { RouterTools.shared.attach(router) }
+                }
         }
     }
 }
