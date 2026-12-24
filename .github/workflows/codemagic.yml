@@ -1,0 +1,84 @@
+name: Build on Codemagic
+
+# يبني التطبيق على أجهزة ماك Codemagic بدل GitHub، وينشر ملف IPA في Releases.
+# يحتاج سر اسمه CODEMAGIC_TOKEN (مفتاح API من إعدادات Codemagic).
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch to build
+        default: app-tools
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CM: ${{ secrets.CODEMAGIC_TOKEN }}
+      BRANCH: ${{ inputs.branch }}
+    steps:
+      - name: Check token
+        run: |
+          [ -n "$CM" ] || { echo "::error::CODEMAGIC_TOKEN secret is missing"; exit 1; }
+
+      - name: Find the app in Codemagic
+        run: |
+          set -eu
+          curl -sf -H "x-auth-token: $CM" https://api.codemagic.io/apps > apps.json \
+            || { echo "::error::Codemagic rejected the token"; exit 1; }
+          APP=$(jq -r --arg r "${{ github.repository }}" '.applications[] | select((.repository.htmlUrl // "") | ascii_downcase | contains($r | ascii_downcase)) | ._id' apps.json | head -1)
+          [ -n "$APP" ] || { echo "::error::NetCheck is not added in Codemagic yet"; jq -r '.applications[].appName' apps.json; exit 1; }
+          echo "APP=$APP" >> "$GITHUB_ENV"
+
+      - name: Start build
+        run: |
+          set -eu
+          BODY=$(jq -n --arg a "$APP" --arg b "$BRANCH" '{appId:$a, workflowId:"ios-unsigned", branch:$b}')
+          ID=$(curl -sf -X POST -H "x-auth-token: $CM" -H "Content-Type: application/json" -d "$BODY" https://api.codemagic.io/builds | jq -r .buildId)
+          [ -n "$ID" ] && [ "$ID" != null ] || { echo "::error::Could not start the build"; exit 1; }
+          echo "BUILD=$ID" >> "$GITHUB_ENV"
+          echo "https://codemagic.io/app/$APP/build/$ID"
+
+      - name: Wait for build
+        run: |
+          set -eu
+          for i in $(seq 1 110); do
+            curl -sf -H "x-auth-token: $CM" "https://api.codemagic.io/builds/$BUILD" > b.json || true
+            S=$(jq -r '.build.status // empty' b.json)
+            echo "$(date -u +%H:%M) $S"
+            case "$S" in
+              finished) exit 0 ;;
+              failed|canceled|timeout|skipped) echo "::error::Codemagic build $S"; jq -r '.build.buildActions[]? | select(.status=="failed") | .name' b.json; exit 1 ;;
+            esac
+            sleep 30
+          done
+          echo "::error::Timed out waiting"; exit 1
+
+      - name: Download artifacts
+        if: always() && env.BUILD != ''
+        run: |
+          curl -sf -H "x-auth-token: $CM" "https://api.codemagic.io/builds/$BUILD" > b.json || exit 0
+          jq -r '.build.artefacts[]? | [.name, .url] | @tsv' b.json | while IFS=$'\t' read -r n u; do
+            curl -sfL -H "x-auth-token: $CM" -o "$n" "$u" && ls -lh "$n"
+          done
+          if [ -f build.log ]; then grep -E "error:" build.log | sort -u | head -60; fi
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: codemagic-log
+          path: build.log
+          if-no-files-found: ignore
+
+      - name: Publish release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: cm-${{ github.run_number }}
+          name: Pingah build cm-${{ github.run_number }} (Codemagic, ${{ inputs.branch }})
+          files: NetCheck.ipa
+          fail_on_unmatched_files: true
