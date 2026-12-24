@@ -1,0 +1,38 @@
+# بناء تطبيق بِنقة على أجهزة ماك Codemagic (500 دقيقة مجانية بالشهر)
+# نفس خطوات .github/workflows/build.yml: ملف IPA بدون توقيع
+workflows:
+  ios-unsigned:
+    name: Pingah unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    environment:
+      xcode: latest
+    triggering:
+      events: []          # يدوي بس، عشان ما تنصرف الدقائق المجانية
+    scripts:
+      - name: Install XcodeGen
+        script: brew install xcodegen
+      - name: Generate Xcode project
+        script: xcodegen generate
+      - name: Build (unsigned)
+        script: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild -project NetCheck.xcodeproj -scheme NetCheck \
+            -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=$BUILD_NUMBER MARKETING_VERSION=2.$BUILD_NUMBER \
+            build 2>&1 | tee build.log | grep -E "error:|BUILD" || true
+          grep -q "BUILD SUCCEEDED" build.log
+          test -f build/Build/Products/Release-iphoneos/NetCheck.app/NetCheck
+      - name: Package IPA
+        script: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/NetCheck.app Payload/
+          zip -qry NetCheck.ipa Payload
+          ls -lh NetCheck.ipa
+    artifacts:
+      - NetCheck.ipa
+      - build.log
