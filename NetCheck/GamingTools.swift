@@ -399,7 +399,7 @@ final class PS5Model: ObservableObject {
                                name: str(d, ["ActualName", "HostName", "VendorClassID"]),
                                iface: str(d, ["InterfaceType"]),
                                speed: Int(str(d, ["EthernetSpeed"])) ?? 0,
-                               rssi: Int(str(d, ["rssi"])) ?? 0,
+                               rssi: { let v = Int(str(d, ["rssi"])) ?? 0; return v > 0 ? -v : v }(),
                                frequency: str(d, ["Frequency"]))
                 if let ip = info?.ip, !ip.isEmpty { UserDefaults.standard.set(ip, forKey: "psIP") }
             } else {
@@ -482,66 +482,6 @@ struct PS5StaticIPCard: View {
 }
 
 // MARK: - ثبات السوني (فحص شامل)
-
-struct PS5StabilityCard: View {
-    @EnvironmentObject var router: RouterController
-    @ObservedObject var ps: PS5Model
-    @AppStorage("lastBloatGrade") private var bloat = ""
-    @AppStorage("psIP") private var psIP = ""
-
-    private enum S { case good, warn, bad, unknown }
-
-    private func icon(_ s: S) -> (String, Color) {
-        switch s {
-        case .good: return ("checkmark.circle.fill", Theme.green)
-        case .warn: return ("exclamationmark.triangle.fill", Theme.orange)
-        case .bad: return ("xmark.octagon.fill", .red)
-        case .unknown: return ("questionmark.circle", Theme.secondaryText)
-        }
-    }
-
-    var body: some View {
-        let i = ps.info
-        let wired = i.map { $0.iface.lowercased().contains("ether") }
-        let upnp = router.upnp["UpnpStatus"]
-        let dmzOn = router.dmz["DmzStatus"] == "1"
-        let hasPorts = !router.forwards.isEmpty
-        GlassCard(title: "ثبات السوني", icon: "gamecontroller.fill", highlighted: true) {
-            check(wired == nil ? .unknown : (wired! ? .good : .warn), "الاتصال",
-                  wired == nil ? "اضغط افحص" : (wired! ? "كيبل \(i!.speed > 0 ? "\(i!.speed) Mbps" : "") — أفضل شي" : "واي فاي — الكيبل أثبت للبنق"))
-            check(ps.info == nil ? .unknown : (ps.isReserved ? .good : .warn), "IP ثابت",
-                  ps.isReserved ? "محجوز \(i?.ip ?? "")" : "مو محجوز — احجزه تحت")
-            check(upnp == nil ? .unknown : (upnp == "1" || dmzOn || hasPorts ? .good : .bad), "NAT",
-                  dmzOn ? "DMZ مفعّل للسوني" : (hasPorts ? "البورتات مفتوحة (\(router.forwards.count))" : (upnp == "1" ? "UPnP مفعّل" : "UPnP مقفل وما فيه بورتات")))
-            check(bloat.isEmpty ? .unknown : (["A+", "A"].contains(bloat) ? .good : (bloat == "B" ? .warn : .bad)), "البنق وقت التحميل",
-                  bloat.isEmpty ? "افحصه من تبويب السرعة" : "التقييم \(bloat)")
-            check(router.connected ? .good : .unknown, "الراوتر", router.connected ? "متصل" : "اتصل من تبويب الراوتر عشان يكمل الفحص")
-            Button {
-                Task {
-                    await ps.load(router: router)
-                    await router.loadPorts()
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    if ps.busy { ProgressView().tint(Theme.accent) }
-                    Text("افحص")
-                }
-            }
-            .buttonStyle(PrimaryGlassButtonStyle())
-            .disabled(ps.busy)
-        }
-    }
-
-    private func check(_ s: S, _ title: String, _ detail: String) -> some View {
-        let ic = icon(s)
-        return HStack(spacing: 10) {
-            Image(systemName: ic.0).foregroundColor(ic.1).font(.pulse(size: 20))
-            Text(title).font(.pulse(size: 15, weight: .semibold)).foregroundColor(Theme.text)
-            Spacer()
-            Text(detail).font(.pulse(size: 13)).foregroundColor(Theme.secondaryText).multilineTextAlignment(.trailing)
-        }
-    }
-}
 
 // MARK: - اختبار الترددات للألعاب
 
@@ -796,6 +736,89 @@ final class WiFiModel: ObservableObject {
         if let hd = hj.data(using: .utf8), let ha = try? JSONSerialization.jsonObject(with: hd) as? [[String: Any]] {
             hosts = ha.filter { ("\($0["InterfaceType"] ?? "")").lowercased().contains("wireless") && ($0["Active"] as? Bool ?? true) }
         }
+        await loadBlocked(router: router)
+    }
+
+    // MARK: الحظر (تصفية MAC على وضع قائمة الحظر)
+
+    struct BlockedMac: Identifiable { let mac: String; let name: String; var id: String { mac.lowercased() } }
+    @Published var blocked: [BlockedMac] = []
+    @Published var filterMode: String?          // 0 مقفل، 1 قائمة سماح، 2 قائمة حظر
+    @Published var filterSupported = true
+
+    static let macReadJS = """
+    try {
+      const r = await fetch('/api/wlan/multi-macfilter-settings', { credentials: 'include', cache: 'no-store' });
+      const doc = new DOMParser().parseFromString(await r.text(), 'text/xml');
+      const c = doc.querySelector('error code')?.textContent;
+      if (c) return (c === '100003' || c === '125002') ? 'ERR_LOGIN' : 'ERR_READ ' + c;
+      const ssid = doc.querySelector('Ssid');
+      if (!ssid) return 'ERR_NOAPI';
+      const macs = [];
+      for (let i = 0; i < 32; i++) {
+        const m = (ssid.querySelector('WifiMacFilterMac' + i)?.textContent || '').trim();
+        if (m) macs.push({ mac: m, name: (ssid.querySelector('wifihostname' + i)?.textContent || '').trim() });
+      }
+      return JSON.stringify({ status: (ssid.querySelector('WifiMacFilterStatus')?.textContent || '0').trim(), macs });
+    } catch (e) { return 'ERR_NOAPI'; }
+    """
+
+    static let macWriteJS = """
+    const doc = parse(await get('/api/wlan/multi-macfilter-settings'));
+    const c = doc.querySelector('error code')?.textContent;
+    if (c) return (c === '100003' || c === '125002') ? 'ERR_LOGIN' : 'ERR_READ ' + c;
+    const resp = doc.querySelector('response');
+    const ssids = Array.from(doc.querySelectorAll('Ssid'));
+    if (!resp || !ssids.length) return 'ERR_NOAPI';
+    for (const s of ssids) {
+      const st = s.querySelector('WifiMacFilterStatus');
+      if (ADD && st && st.textContent.trim() === '1') return 'ERR_WHITELIST';
+      const slots = [];
+      for (let i = 0; i < 32; i++) { const el = s.querySelector('WifiMacFilterMac' + i); if (el) slots.push([el, s.querySelector('wifihostname' + i)]); }
+      for (const [el, hn] of slots) if (el.textContent.trim().toLowerCase() === MAC.toLowerCase()) { el.textContent = ''; if (hn) hn.textContent = ''; }
+      if (ADD) {
+        const free = slots.find(([el]) => !el.textContent.trim());
+        if (!free) return 'ERR_FULL';
+        free[0].textContent = MAC;
+        if (free[1]) free[1].textContent = NAME;
+        if (st) st.textContent = '2';
+      }
+    }
+    const ser = new XMLSerializer();
+    const body = '<?xml version="1.0" encoding="UTF-8"?><request>' + Array.from(resp.children).map(x => ser.serializeToString(x)).join('') + '</request>';
+    return await post('/api/wlan/multi-macfilter-settings', body.replace(/ xmlns="[^"]*"/g, ''));
+    """
+
+    func loadBlocked(router: RouterController) async {
+        let j = await router.withSession { await router.runJS(Self.macReadJS, args: [:]) }
+        guard let d = j.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else {
+            filterSupported = !(j.hasPrefix("ERR_NOAPI") || j.hasPrefix("ERR_READ"))
+            blocked = []
+            return
+        }
+        filterSupported = true
+        filterMode = o["status"] as? String
+        let macs = o["macs"] as? [[String: String]] ?? []
+        blocked = filterMode == "2" ? macs.map { BlockedMac(mac: $0["mac"] ?? "", name: $0["name"] ?? "") } : []
+    }
+
+    func setBlocked(mac: String, name: String, block: Bool, router: RouterController) async {
+        busy = true
+        status = block ? "نحظر \(name)..." : "نشيل الحظر..."
+        let r = await router.withSession {
+            await router.runJS(RouterController.tokenJS + Self.macWriteJS, args: ["MAC": mac, "NAME": String(name.prefix(30)), "ADD": block])
+        }
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        busy = false
+        await load(router: router)
+        let there = blocked.contains { $0.mac.lowercased() == mac.lowercased() }
+        switch r {
+        case "ERR_WHITELIST": status = "⚠️ تصفية MAC على وضع «قائمة السماح». غيّرها لـ «قائمة الحظر» من صفحة الراوتر وجرّب."
+        case "ERR_FULL": status = "⚠️ قائمة الحظر في الراوتر مليانة. شيل جهاز منها أول."
+        default:
+            if block == there { status = block ? "✅ انحظر \(name) وانطرد من الواي فاي." : "✅ انشال الحظر. يقدر يتصل من جديد." }
+            else { status = "⚠️ الراوتر ما حفظ التغيير (\(r.prefix(40))). سوّه من صفحة الراوتر (الحماية ← تصفية عناوين MAC)." }
+        }
     }
 
     func setDbho(_ on: Bool, router: RouterController) async {
@@ -815,6 +838,7 @@ struct WiFiView: View {
     @Environment(\.presentationMode) private var presentationMode
     @StateObject private var model = WiFiModel()
     @State private var confirm: Bool?
+    @State private var blockAsk: (mac: String, name: String)?
 
     var body: some View {
         ZStack {
@@ -860,7 +884,10 @@ struct WiFiView: View {
                 GlassCard(title: "الأجهزة على الواي فاي (\(model.hosts.count))", icon: "iphone.radiowaves.left.and.right") {
                     ForEach(Array(model.hosts.enumerated()), id: \.offset) { _, h in
                         let name = "\(h["ActualName"] ?? "")".isEmpty ? "\(h["HostName"] ?? "جهاز")" : "\(h["ActualName"] ?? "")"
-                        let rssi = Int("\(h["rssi"] ?? "0")") ?? 0
+                        let rssiRaw = Int("\(h["rssi"] ?? "0")") ?? 0
+                        let rssi = rssiRaw > 0 ? -rssiRaw : rssiRaw   // بعض الراوترات ترسلها بدون سالب
+                        let mac = "\(h["MACAddress"] ?? h["MacAddress"] ?? "")"
+                        let me = "\(h["IPAddress"] ?? "")".components(separatedBy: ";").first == NetUtils.wifiIPv4()
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(name.isEmpty ? "جهاز" : name).font(.pulse(size: 14, weight: .semibold)).foregroundColor(Theme.text)
@@ -871,10 +898,40 @@ struct WiFiView: View {
                             if rssi != 0 {
                                 let q = quality(Double(rssi), excellent: -55, good: -67, fair: -75)
                                 Text("\(rssi) dBm").font(.pulse(size: 13, weight: .bold)).foregroundColor(q?.color ?? Theme.text)
+                                    .environment(\.layoutDirection, .leftToRight)
+                            }
+                            if me {
+                                Text("جوالك").font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
+                            } else if !mac.isEmpty {
+                                Button("احظر") { blockAsk = (mac, name.isEmpty ? "جهاز" : name) }
+                                    .buttonStyle(SecondaryGlassButtonStyle()).disabled(model.busy)
                             }
                         }
                     }
                     if model.hosts.isEmpty { Text("ما فيه أجهزة أو ما قدرت أقرأها.").font(.pulse(size: 13)).foregroundColor(Theme.secondaryText) }
+                }
+
+                GlassCard(title: "المحظورين (\(model.blocked.count))", icon: "hand.raised") {
+                    if !model.filterSupported {
+                        Text("راوترك ما يسمح بالحظر من التطبيق. احظر من صفحة الراوتر (الحماية ← تصفية عناوين MAC).").font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
+                    } else if model.filterMode == "1" {
+                        Text("تصفية MAC في الراوتر على وضع «قائمة السماح». الحظر من هنا يحتاج وضع «قائمة الحظر»، غيّره من صفحة الراوتر.").font(.pulse(size: 13)).foregroundColor(Theme.orange)
+                    } else if model.blocked.isEmpty {
+                        Text("ما فيه أجهزة محظورة.").font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
+                    }
+                    ForEach(model.blocked) { b in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(b.name.isEmpty ? "جهاز" : b.name).font(.pulse(size: 14, weight: .semibold)).foregroundColor(Theme.text)
+                                Text(b.mac).font(.pulse(size: 11, design: .monospaced)).foregroundColor(Theme.secondaryText)
+                                    .environment(\.layoutDirection, .leftToRight)
+                            }
+                            Spacer()
+                            Button("شيل الحظر") { Task { await model.setBlocked(mac: b.mac, name: b.name, block: false, router: router) } }
+                                .buttonStyle(SecondaryGlassButtonStyle()).disabled(model.busy)
+                        }
+                    }
+                    Text("الجهاز المحظور ينطرد على طول وما يقدر يتصل بالواي فاي لين تشيل الحظر.").font(.pulse(size: 12)).foregroundColor(Theme.secondaryText)
                 }
 
                 Button { Task { await model.load(router: router) } } label: { Label("حدّث", systemImage: "arrow.clockwise") }
@@ -890,6 +947,12 @@ struct WiFiView: View {
             Button("إلغاء", role: .cancel) {}
         } message: {
             Text("الواي فاي بينقطع ثواني والأجهزة ترجع تتصل.")
+        }
+        .confirmationDialog("تحظر «\(blockAsk?.name ?? "")»؟", isPresented: Binding(get: { blockAsk != nil }, set: { if !$0 { blockAsk = nil } }), titleVisibility: .visible) {
+            Button("احظره واطرده", role: .destructive) { if let b = blockAsk { Task { await model.setBlocked(mac: b.mac, name: b.name, block: true, router: router) } } }
+            Button("إلغاء", role: .cancel) {}
+        } message: {
+            Text("ينطرد من الواي فاي على طول، وتقدر تشيل الحظر من قائمة المحظورين. الواي فاي ممكن يقطع ثواني على باقي الأجهزة.")
         }
     }
 }

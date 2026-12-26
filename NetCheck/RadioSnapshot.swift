@@ -43,18 +43,24 @@ extension RouterController {
                                     sinr: firstLTE ? signalValue(value(["sinr", "lte_sinr"])) : signalValue(sc?.sinr)))
             firstLTE = false
         }
-        for e in entries where e.nr {
-            let sc = nrSec.first { $0.arfcn == e.freq }
-            out.append(RadioCarrier(nr: true, band: e.number, channel: e.freq,
-                                    pci: digits(sc?.pci) ?? (firstNR ? digits(value(["nrpci", "nr_pci", "scc_pci"])) : nil),
-                                    mhz: bw(e.bw) ?? sc.flatMap { bw($0.bw) },
-                                    rsrp: signalValue(sc?.rsrp) ?? (firstNR ? signalValue(value(["nrrsrp", "nr_rsrp"])) : nil),
-                                    sinr: signalValue(sc?.sinr) ?? (firstNR ? signalValue(value(["nrsinr", "nr_sinr"])) : nil)))
-            firstNR = false
-        }
-        for sc in nrSec where !out.contains(where: { $0.nr && $0.channel == sc.arfcn }) {
-            out.append(RadioCarrier(nr: true, band: sc.number, channel: sc.arfcn, pci: digits(sc.pci), mhz: bw(sc.bw),
-                                    rsrp: signalValue(sc.rsrp), sinr: signalValue(sc.sinr)))
+        // 5G: قائمة الخلايا أدق. سطر الباندات يكتب نفس القناة برقم ثاني، فما نجمعهم مع بعض
+        let nrEntries = entries.filter(\.nr)
+        if !nrSec.isEmpty {
+            for (k, sc) in nrSec.enumerated() where !out.contains(where: { $0.nr && $0.channel == sc.arfcn }) {
+                let e = k < nrEntries.count ? nrEntries[k] : nil
+                out.append(RadioCarrier(nr: true, band: sc.number.isEmpty ? (e?.number ?? "") : sc.number, channel: sc.arfcn, pci: digits(sc.pci),
+                                        mhz: bw(sc.bw) ?? e.flatMap { bw($0.bw) },
+                                        rsrp: signalValue(sc.rsrp), sinr: signalValue(sc.sinr)))
+            }
+        } else {
+            for e in nrEntries {
+                out.append(RadioCarrier(nr: true, band: e.number, channel: e.freq,
+                                        pci: firstNR ? digits(value(["nrpci", "nr_pci", "scc_pci"])) : nil,
+                                        mhz: bw(e.bw),
+                                        rsrp: firstNR ? signalValue(value(["nrrsrp", "nr_rsrp"])) : nil,
+                                        sinr: firstNR ? signalValue(value(["nrsinr", "nr_sinr"])) : nil))
+                firstNR = false
+            }
         }
         guard !out.isEmpty else { return nil }
         let lock = lockLTE == nil && lockNR == nil ? nil : "4G: \(lockLTE?.text(nr: false) ?? "—") • 5G: \(lockNR?.text(nr: true) ?? "—")"
