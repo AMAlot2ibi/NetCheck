@@ -658,6 +658,8 @@ struct BandsTab: View {
                 }
             }
 
+            BandScanCard()
+
             ManualLockCard()
 
             Button { if !applied { confirmApply = true } } label: {

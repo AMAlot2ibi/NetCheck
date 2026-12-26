@@ -1612,6 +1612,8 @@ struct PortCheckCard: View {
     @State private var rows: [(Int, PortState, String)] = []
     @State private var message = ""
     @State private var running = false
+    @State private var showPicker = false
+    @State private var pickerDevices: [RouterController.RouterDevice] = []
 
     private let sets: [(String, String)] = [("شائعة", "80, 443, 445, 3389, 5000, 8080, 8443, 32400"), ("بلايستيشن", "1935, 3074, 3478-3480, 9295"),
                                             ("كاميرات", "80, 554, 8000, 8080, 37777"), ("كمبيوتر", "445, 3074, 3389, 25565, 27015")]
@@ -1621,12 +1623,13 @@ struct PortCheckCard: View {
             Text("اختر جهاز مربوط بالراوتر ونشوف: البورت شغال عليه؟ وموجّه له في الراوتر؟")
                 .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
             HStack(spacing: 8) {
-                Menu {
-                    ForEach(router.devices) { d in Button("\(d.name.isEmpty ? "جهاز" : d.name) • \(d.ip)") { ip = d.ip } }
-                } label: {
-                    Text(router.devices.isEmpty ? "ما فيه أجهزة" : "اختر جهاز").font(.pulse(size: 15, weight: .medium)).foregroundColor(Theme.text)
+                // قائمة في صفحة مستقلة: الـ Menu كان يرجع لفوق كل ما تحدّثت الشاشة
+                Button { pickerDevices = router.devices; showPicker = true } label: {
+                    Text(router.devices.isEmpty ? "ما فيه أجهزة" : "اختر جهاز (\(router.devices.count))").font(.pulse(size: 15, weight: .medium)).foregroundColor(Theme.text)
                         .frame(maxWidth: .infinity, minHeight: 44).glassCapsule()
                 }
+                .buttonStyle(.plain)
+                .disabled(router.devices.isEmpty)
                 Button { Task { await router.loadDevices() } } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(SecondaryGlassButtonStyle()).accessibilityLabel("حدّث الأجهزة")
             }
@@ -1659,6 +1662,9 @@ struct PortCheckCard: View {
                 .font(.pulse(size: 13)).foregroundColor(Theme.secondaryText)
         }
         .task { if router.devices.isEmpty { await router.loadDevices() } }
+        .sheet(isPresented: $showPicker) {
+            DevicePickerSheet(devices: pickerDevices, selected: ip) { ip = $0; showPicker = false }
+        }
     }
 
     private func parse() -> [Int]? {
@@ -1716,5 +1722,45 @@ struct PortCheckCard: View {
         if case .ok(let d) = await router.apiGet("/api/device/information"), let wan = d["WanIPAddress"], NetUtils.isPrivateIPv4(wan) {
             message += " وانتبه: الشركة حاطتك خلف عنوان مشترك (CGNAT)، فما ينفتح لك بورت من الإنترنت إلا إذا طلبت IP عام."
         }
+    }
+}
+
+
+/// اختيار جهاز من قائمة ثابتة (ما تتغير وأنت تنزل فيها)
+struct DevicePickerSheet: View {
+    let devices: [RouterController.RouterDevice]
+    let selected: String
+    let pick: (String) -> Void
+    @Environment(\.presentationMode) private var presentationMode
+
+    var body: some View {
+        ZStack {
+            GlassBackground()
+            ScreenScroll {
+                ScreenHeader(title: "اختر جهاز", subtitle: "\(devices.count) جهاز مربوط بالراوتر") {
+                    Button("إلغاء") { presentationMode.wrappedValue.dismiss() }.buttonStyle(SecondaryGlassButtonStyle())
+                }
+                ForEach(devices) { d in
+                    Button { pick(d.ip) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: d.ip == selected ? "checkmark.circle.fill" : "desktopcomputer")
+                                .foregroundColor(d.ip == selected ? Theme.accent : Theme.secondaryText)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(d.name.isEmpty ? "جهاز" : d.name).font(.pulse(size: 15, weight: .medium)).foregroundColor(Theme.text)
+                                Text(d.ip).font(.pulse(size: 13, design: .monospaced)).foregroundColor(Theme.secondaryText)
+                                    .environment(\.layoutDirection, .leftToRight)
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 14).frame(minHeight: 54)
+                        .glass(cornerRadius: 14, highlighted: d.ip == selected)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .environment(\.layoutDirection, .rightToLeft)
     }
 }
